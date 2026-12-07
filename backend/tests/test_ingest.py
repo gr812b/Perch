@@ -44,6 +44,7 @@ def test_capture_preserves_video_and_audio_and_rejects_invalid_media(tmp_path):
     result = capture(str(source), "file", output, 1)
     metadata = json.loads((result / "metadata.json").read_text())
     assert metadata["has_audio"] is True
+    assert metadata["shorter_than_requested"] is False
     assert 0.8 <= metadata["media_duration_seconds"] <= 1.2
     assert {s["codec_name"] for s in metadata["streams"]} == {"ffv1", "pcm_s16le"}
     assert (result / "recording.mkv").stat().st_size > 0
@@ -54,3 +55,6 @@ def test_capture_preserves_video_and_audio_and_rejects_invalid_media(tmp_path):
     with pytest.raises(CaptureError):
         capture(str(broken), "file", output, 1)
     assert list(output.iterdir()) == [result]
+
+    short = capture(str(source), "file", output, 5)
+    assert json.loads((short / "metadata.json").read_text())["shorter_than_requested"] is True
