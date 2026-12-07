@@ -1,5 +1,7 @@
 # Operations
 
+**Current scope:** local development only. Do not publish Perch through Caddy until authentication and media authorization are implemented and tested. The capture CLI runs on the development host, requires FFmpeg/FFprobe and is not included in the production containers. Store its output outside Git, restrict filesystem access and set a retention budget before continuous recording.
+
 ## Server baseline
 
 Place `docker-compose.yaml` and a filled `.env` together in `~/docker/compose/PROJECT/`. With `WEB_NETWORK=web`, Caddy and the app's `web` service must be on the same external Docker network. For app slug `demo`, point Caddy's reverse proxy to `demo-web:80`; do not point Caddy to the API container.

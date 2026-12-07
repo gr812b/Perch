@@ -1,16 +1,26 @@
-# Full-stack starter
+# Perch
 
-A GitHub repository template for small, extensible applications: React + Vite + TypeScript + Mantine, a FastAPI service, generated OpenAPI types, automated checks and GHCR container releases.
+Self-hosted bird observatory. Start with one outdoor camera and microphone, preserve source evidence, and build reliable visual encounters and separate acoustic observations.
 
-**Design rule:** the source checkout is for development; production only needs `docker-compose.yaml` and `.env`, plus access to its GHCR images and your existing Caddy network. Database, login, queues, workers, and cloud infrastructure are opt-in rather than fake requirements for every project.
+Current milestone: local capture experiment plus the starter web/API connection. No live dashboard, authentication, AI inference or automatic recording service yet.
 
-## Create a project
+Copy .env.example to .env for Compose configuration. Never commit camera credentials, recordings or secrets.
 
-1. In GitHub, enable **Settings → General → Template repository** on the repository containing these files.
-2. Click **Use this template → Create a new repository**, choose a name, then clone it.
-3. Run `python scripts/init_project.py` in the cloned repo (automatically detects a GitHub `origin`), or supply `--owner ACCOUNT --repo REPO`. This writes an ignored `.env` and fills the project display name. Review `.env` before sharing or deployment.
-4. Run `cd frontend && npm ci`. The template already includes its tested lockfile; the initializer updates package identities consistently in `package.json` and `package-lock.json`. Commit the initializer changes to your new repo.
-5. Start development as below. When your changes merge into `main`, GitHub Actions validates, builds, smoke-tests and publishes two matching images to GHCR.
+## Capture a recording (development)
+
+Install FFmpeg and FFprobe on the host, then install the backend as described below. Run:
+
+```sh
+python -m app.features.ingest --file /path/to/bird-video.mp4 --output ./recordings --seconds 30
+```
+
+For a camera accessible over a private network, set the environment variable PERCH_RTSP_URL locally and run:
+
+```sh
+python -m app.features.ingest --rtsp --output ./recordings --seconds 30
+```
+
+This makes one bounded recording, remuxes without re-encoding, checks that it contains video, and publishes a directory containing recording.mkv and metadata.json. Audio is retained if present. Play the MKV in VLC or inspect it with ffprobe. This is not a continuous recorder: connection failures are explicit, with no retry or outage recovery yet. A private VPN or other secure transport is required for remote RTSP; never expose the camera directly to the internet. Do not deploy the dashboard publicly until access control is configured and verified.
 
 ## Develop locally (fast refresh)
 
@@ -64,7 +74,7 @@ AGENTS.md                  Canonical short coding-agent entrypoint
 CLAUDE.md                  Claude Code import of AGENTS.md
 .github/copilot-instructions.md   Copilot compatibility pointer
 docs/                      Product, architecture, ADRs, operations, roadmap
-scripts/init_project.py    Fill project identity and ignored .env
+scripts/init_project.py    Inherited template initializer (not needed for Perch)
 docker-compose.yaml        Production: prebuilt GHCR images only
 compose.dev.yaml           Local: build from sources
 .env.example               Nonsecret server configuration example
@@ -80,4 +90,4 @@ compose.dev.yaml           Local: build from sources
 
 **Feedback loop:** after `npm ci`, run `pytest backend/tests` and `cd frontend && npm run check`; `check` regenerates API types, runs interaction tests, then typechecks/builds. For ongoing human/agent maintenance practices, see [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
-See [PUBLISH_TO_GITHUB.md](PUBLISH_TO_GITHUB.md) to turn this folder into a GitHub template, [docs/OPERATIONS.md](docs/OPERATIONS.md) for deployment/rollback, and [docs/REUSE.md](docs/REUSE.md) for template-versus-shared-library decisions.
+See [docs/OPERATIONS.md](docs/OPERATIONS.md) for deployment/rollback and [docs/ROADMAP.md](docs/ROADMAP.md) for current work.

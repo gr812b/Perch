@@ -1,20 +1,20 @@
-# Product requirements (keep this short and current)
+# Product requirements
 
-## User and outcome
+Perch is a self-hosted observatory for a private backyard: review bird activity and learn which species visit, when and how often, without paying for mandatory cloud inference.
 
-Who is the user, what is the **actual** task, and how will they know it worked? Replace this prompt when the new project begins. Avoid technology as a substitute for a user goal.
+## First useful journey
 
-## First useful journey (starter example)
+Capture a bounded recording from a local video or private RTSP source with native video and optional audio. Review the recording and metadata locally. Clearly report failures; do not publish partial captures as successful.
 
-Visit the application, see the API health result, and retry after a failed connection. Error and partial states must be visible rather than quietly presented as success.
+## Subsequent journeys
 
-## Acceptance evidence
+- Live/recorded video with camera uptime, gaps and observation zones.
+- Visual detection and within-visit tracking; species candidates with model/version/confidence.
+- Separate BirdNET acoustic events (location unknown unless separately established). Coincident species detections are supporting evidence, not proof of identity or a backyard visit.
+- Reviewable source clips, species profiles and statistics normalized by observation effort.
+- Manual review of detections AND sampled non-detections; document precision, recall and species/conditions.
+- Experimental persistent identities with unknown/new candidate and correction; never equate identities with population counts without validation.
 
-- `GET /api/health` returns the documented structured response.
-- The web client uses the generated FastAPI contract; TypeScript fails when consumed API fields change incompatibly.
-- Browser status visibly distinguishes loading, connected, and failure; retry can recover.
-- CI verifies the code, the Compose deployment shape, and container-level nginx-to-API integration before publication.
+## Constraints
 
-## Out of scope until an actual feature requires it
-
-Database, authentication, payment, background work, scheduling, cloud-specific hosting, generic component frameworks. If introduced, specify actual user behavior, data/permission semantics, failure cases, and a proportional test before adding infrastructure.
+One powered outdoor 4K optical-zoom Wi-Fi camera initially; remote self-hosted processing. No mandatory paid service. Choose secure remote transport after network tests. Authentication required before any remote dashboard access. Do not publish raw ambient audio by default; minimize incidental speech and avoid neighbouring property in the field of view. No credentials, private recordings or exact site details in Git. Preserve original evidence for reprocessing within an explicit retention policy; do not silently fabricate timestamps, gaps or counts.

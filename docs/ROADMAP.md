@@ -1,20 +1,12 @@
 # Current status / next work
 
-This is a *small snapshot*, not a second issue tracker. Check actual code, PRs and workflow results for current reality.
+- [x] Template copied; Perch identity and project requirements.
+- [x] Bounded local/RTSP capture CLI and media metadata (implementation; see PR for test status).
+- [ ] Verify live camera stream, field of view, upload/Wi-Fi stability, audio quality and weather suitability.
+- [ ] Implement continuous capture, health/gap tracking and retention; test disconnect and recovery.
+- [ ] Add local bird detector/tracker and species model; validate on real footage.
+- [ ] Add BirdNET and separate acoustic events; associate evidence cautiously.
+- [ ] Implement authenticated media playback, visit timeline, species profiles and review interface.
+- [ ] Measure false positives and false negatives; introduce individual recognition only as an experimental layer.
 
-## Template baseline
-
-- [x] Backend-owned OpenAPI, frontend-generated types, and typed API call
-- [x] Feature-oriented sample in both layers with visible success/failure/retry
-- [x] Python tests, frontend interaction tests and production HTTP smoke gate
-- [x] Pull-only matched GHCR release Compose; no required stateful services
-- [x] Concise agent entrypoint, requirements/architecture/operations/decision docs
-
-## Project creation checklist
-
-- [ ] Run `scripts/init_project.py` and review ignored `.env`.
-- [ ] Replace the placeholder outcome in `docs/REQUIREMENTS.md`.
-- [ ] Run actual tests and GitHub Actions for the new repository.
-- [ ] If deploying: pin matching SHA images, connect Caddy, verify the real endpoint.
-
-If the project spans many sessions, track active work in its issue/PR. Add a brief next step here only when that genuinely helps continuation.
+Do not interpret synthetic or smoke-test footage as model accuracy evidence. No production deployment until authentication and storage safeguards exist.
