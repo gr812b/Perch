@@ -1,0 +1,27 @@
+# Operations
+
+## Server baseline
+
+Place `docker-compose.yaml` and a filled `.env` together in `~/docker/compose/PROJECT/`. With `WEB_NETWORK=web`, Caddy and the app's `web` service must be on the same external Docker network. For app slug `demo`, point Caddy's reverse proxy to `demo-web:80`; do not point Caddy to the API container.
+
+- `docker compose -f docker-compose.yaml config --quiet`: validate interpolation and YAML.
+- `docker compose -f docker-compose.yaml pull`: fetch both images.
+- `docker compose -f docker-compose.yaml up -d`: recreate when required.
+- `docker compose -f docker-compose.yaml ps` and `logs --tail=100`: check health and startup.
+- `docker compose exec web wget -qO- http://127.0.0.1/api/health`: health check through Nginx without exposing a host port.
+
+Use `.env` alongside Compose, never committed. For private GHCR packages, first sign in with a registry credential outside `.env`.
+
+## Roll forward and back
+
+Prefer `IMAGE_TAG=sha-<40-hex-main-commit-sha>` over `latest`, changing only one `.env` value to update both app images together. Use the preceding known-good SHA tag to roll back after a bad release. This recipe assumes stateless services; it does **not** roll back DB schema or persistent data.
+
+## Backups and data policy
+
+The starter is stateless. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
+
+## Common issues
+
+- `pull access denied`: authenticate to GHCR with read:packages access if images are private; check package visibility.
+- `network web declared as external, but could not be found`: create or use your pre-existing Caddy Docker network.
+- `502` from Caddy: check `APP_SLUG-web:80` alias, attached network, and `docker compose ps`.

@@ -1,0 +1,23 @@
+# Containerized integration test. For actual hot reload, see README terminals.
+name: ${COMPOSE_PROJECT_NAME:-starter-local}
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    environment:
+      APP_ENV: development
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - '${DEV_BIND_HOST:-127.0.0.1}:${DEV_PORT:-8080}:80'

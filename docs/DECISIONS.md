@@ -1,0 +1,27 @@
+# Decisions (lightweight ADR log)
+
+## ADR-0001: Compose + GHCR for production (accepted)
+
+**Context:** Multiple projects share a home Linux Docker host and a central Caddy HTTPS proxy. Rebuilding on the server repeats work and requires source checkout.
+
+**Decision:** CI builds immutable commit-tagged web/API images. Root production `docker-compose.yaml` contains image references only; `.env` supplies owner/repo/tag/network, and Caddy connects to a unique service alias.
+
+**Consequences:** Two-file server deployment and reproducible rollbacks; first private-image pull may require a GHCR login. Two moving `latest` tags cannot be updated atomically; production should prefer a pinned commit tag. An application requiring state needs backups and migration sequencing of its own.
+
+## ADR-0002: FastAPI owns API contract (accepted)
+
+**Decision:** Generate TypeScript API schema from FastAPI OpenAPI, use a single typed fetch client and relative `/api` routes.
+
+**Consequences:** Build and CI need Python + Node for contract generation; changes to HTTP schemas are explicit, not duplicated manually.
+
+## ADR-0003: Database is opt-in (accepted)
+
+**Decision:** Do not create PostgreSQL, Alembic revisions or credentials until the product needs durable server data.
+
+**Consequences:** A visualization-only project stays simple. Stateful projects add a documented database migration, backup and restore path deliberately.
+
+## ADR-0004: Short agent entrypoint with focused docs (accepted)
+
+**Decision:** `AGENTS.md` contains only repository navigation, non-negotiable boundaries and verification commands. `CLAUDE.md` imports it, Copilot's compatibility note points to it, and Cursor/Codex can read it directly. The `docs/` index is the canonical path to task-specific detail. Never create competing copies of evolving rules.
+
+**Consequences:** Less prompt overhead and fewer contradictory instructions; future agents must inspect the relevant files rather than trusting a static summary. CI enforces formatting/testing and the production Compose invariant. Multi-session status belongs in issues/PRs or the brief roadmap, not in an infinitely growing agent file.

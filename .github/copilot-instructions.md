@@ -1,0 +1,1 @@
+Follow the repository's root `AGENTS.md` as the canonical agent guidance. Consult only the relevant pages under `docs/` for the current task. Do not treat this short compatibility note as an independent policy source.

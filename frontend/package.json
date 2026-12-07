@@ -1,0 +1,39 @@
+{
+  "name": "starter-frontend",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "generate:api": "python ../backend/scripts/export_openapi.py .openapi.json && openapi-typescript .openapi.json -o src/api/generated/schema.d.ts",
+    "predev": "npm run generate:api",
+    "dev": "vite --host 127.0.0.1",
+    "test": "vitest run",
+    "build:app": "tsc --noEmit && vite build",
+    "build": "npm run generate:api && npm run build:app",
+    "check": "npm run generate:api && npm run test && npm run build:app",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@mantine/core": "^8.3.9",
+    "@mantine/hooks": "^8.3.9",
+    "@tabler/icons-react": "^3.35.0",
+    "openapi-fetch": "^0.14.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.1.0",
+    "openapi-typescript": "^7.13.0",
+    "sass": "^1.89.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.1.12",
+    "@testing-library/react": "^16.3.0",
+    "jsdom": "^26.1.0",
+    "vitest": "^3.2.4"
+  }
+}

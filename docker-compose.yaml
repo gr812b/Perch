@@ -1,0 +1,43 @@
+# PRODUCTION ONLY: prebuilt images. Copy this plus .env to your server.
+name: ${COMPOSE_PROJECT_NAME:?Set COMPOSE_PROJECT_NAME in .env}
+services:
+  api:
+    image: ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER}/${GHCR_REPO:?Set GHCR_REPO}-api:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      APP_ENV: production
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks: [default]
+
+  web:
+    image: ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER}/${GHCR_REPO:?Set GHCR_REPO}-web:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    # Never bind a host port; the existing Caddy proxy reaches this on `web`.
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1/health >/dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    networks:
+      default: {}
+      web:
+        aliases:
+          - ${APP_SLUG:?Set a unique APP_SLUG}-web
+
+networks:
+  web:
+    external: true
+    name: ${WEB_NETWORK:-web}

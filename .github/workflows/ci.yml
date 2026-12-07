@@ -1,0 +1,56 @@
+name: CI
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m pip install -e './backend[dev]'
+      - run: ruff check backend
+      - run: ruff format --check backend
+      - run: pytest backend/tests
+      - run: python backend/scripts/export_openapi.py /tmp/openapi.json
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install ./backend
+      - name: Install locked frontend dependencies
+        run: npm ci --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run check
+        working-directory: frontend
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate both Compose modes
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yaml config --quiet
+          docker compose -f compose.dev.yaml config --quiet
+      - name: Prohibit source builds in production
+        run: |
+          docker compose --env-file .env.example -f docker-compose.yaml config --format json > /tmp/prod.json
+          python - <<'PYTEST'
+          import json
+          services = json.load(open('/tmp/prod.json'))['services']
+          assert all('build' not in item for item in services.values())
+          assert {'api', 'web'} <= set(services)
+          PYTEST

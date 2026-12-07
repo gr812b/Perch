@@ -1,0 +1,24 @@
+# Secrets and local environments
+.env
+.env.*
+!.env.example
+!.env.dev.example
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.coverage
+htmlcov/
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/.openapi.json
+frontend/src/api/generated/
+# IDE / OS
+.DS_Store
+.idea/
+.vscode/
+# Generated and transient
+*.log
