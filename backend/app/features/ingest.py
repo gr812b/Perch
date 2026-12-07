@@ -88,7 +88,9 @@ def capture(source: str, kind: str, output: Path, seconds: int) -> Path:
             if kind == "rtsp" and duration + 0.5 < seconds:
                 raise CaptureError("Live stream ended before the requested duration")
         except (subprocess.SubprocessError, ValueError, OSError) as exc:
-            raise CaptureError("Capture or media probe failed; check source and connection") from exc
+            raise CaptureError(
+                "Capture or media probe failed; check source and connection"
+            ) from exc
 
         metadata = {
             "schema_version": 1,
