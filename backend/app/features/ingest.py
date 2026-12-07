@@ -82,10 +82,11 @@ def capture(source: str, kind: str, output: Path, seconds: int) -> Path:
             info = json.loads(result.stdout)
             streams = info.get("streams", [])
             duration = float(info.get("format", {}).get("duration", 0))
-            if not any(s.get("codec_type") == "video" for s in streams) or not (
-                0 < duration < float("inf")
-            ):
+            has_video = any(s.get("codec_type") == "video" for s in streams)
+            if not has_video or not 0 < duration < float("inf"):
                 raise CaptureError("Recording has no usable video or duration")
+            if kind == "rtsp" and duration + 0.5 < seconds:
+                raise CaptureError("Live stream ended before the requested duration")
         except (subprocess.SubprocessError, ValueError, OSError) as exc:
             raise CaptureError("Capture or media probe failed; check source and connection") from exc
 
@@ -97,6 +98,7 @@ def capture(source: str, kind: str, output: Path, seconds: int) -> Path:
             "process_ended_at": ended.isoformat(),
             "requested_seconds": seconds,
             "media_duration_seconds": duration,
+            "shorter_than_requested": duration + 0.5 < seconds,
             "has_audio": any(s.get("codec_type") == "audio" for s in streams),
             "streams": streams,
             "media_file": media.name,
