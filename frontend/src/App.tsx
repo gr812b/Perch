@@ -5,8 +5,8 @@ export default function App() {
   return (
     <Container size="sm" py="lg">
       <Stack gap="md">
-        <Title order={1}>New Project</Title>
-        <Text c="dimmed">A small typed React/FastAPI starting point.</Text>
+        <Title order={1}>Perch</Title>
+        <Text c="dimmed">Backyard bird observatory. Camera monitoring and sightings are not configured yet.</Text>
         <HealthStatus />
       </Stack>
     </Container>

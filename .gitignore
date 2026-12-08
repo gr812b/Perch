@@ -22,3 +22,8 @@ frontend/src/api/generated/
 .vscode/
 # Generated and transient
 *.log
+
+# Private media and local model assets
+/recordings/
+/data/
+/models/

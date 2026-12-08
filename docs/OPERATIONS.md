@@ -1,5 +1,11 @@
 # Operations
 
+**Current scope:** local development only. Do not publish Perch through Caddy until authentication and media authorization are implemented and tested. The experimental analysis image bundles FFmpeg and isolated vision/audio runtimes; see README for the opt-in test profile. Store its output outside Git, restrict filesystem access and set a retention budget before continuous recording.
+
+## Release
+
+Once the manual workflows are on the default branch, dispatch Build and publish matching containers on main in GitHub Actions. It validates the full stack, smoke-tests the web/API pair and analysis image, and publishes SHA-addressed images and latest if the selected commit is still current main. An ordinary merge alone does not publish; an explicit change to .github/release-request on main is the sole push-based release trigger. Prefer the SHA tag of a successful release.
+
 ## Server baseline
 
 Place `docker-compose.yaml` and a filled `.env` together in `~/docker/compose/PROJECT/`. With `WEB_NETWORK=web`, Caddy and the app's `web` service must be on the same external Docker network. For app slug `demo`, point Caddy's reverse proxy to `demo-web:80`; do not point Caddy to the API container.
@@ -18,7 +24,7 @@ Prefer `IMAGE_TAG=sha-<40-hex-main-commit-sha>` over `latest`, changing only one
 
 ## Backups and data policy
 
-The starter is stateless. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
+Web/API remain stateless; analysis bind-mounts ./data with model caches and recordings. Back up recordings and provenance separately; never publish them. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
 
 ## Common issues
 

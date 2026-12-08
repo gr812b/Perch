@@ -1,16 +1,26 @@
-# Full-stack starter
+# Perch
 
-A GitHub repository template for small, extensible applications: React + Vite + TypeScript + Mantine, a FastAPI service, generated OpenAPI types, automated checks and GHCR container releases.
+Self-hosted bird observatory. Start with one outdoor camera and microphone, preserve source evidence, and build reliable visual encounters and separate acoustic observations.
 
-**Design rule:** the source checkout is for development; production only needs `docker-compose.yaml` and `.env`, plus access to its GHCR images and your existing Caddy network. Database, login, queues, workers, and cloud infrastructure are opt-in rather than fake requirements for every project.
+Current milestone: bounded media capture, optional detector benchmark and file/simulated-camera analysis experiment. See [vertical slice](docs/VERTICAL_SLICE.md) for setup and test data. No live dashboard, authentication or automatic recording service yet. Real model and RTSP verification pending.
 
-## Create a project
+Copy .env.example to .env for Compose configuration. Never commit camera credentials, recordings or secrets.
 
-1. In GitHub, enable **Settings → General → Template repository** on the repository containing these files.
-2. Click **Use this template → Create a new repository**, choose a name, then clone it.
-3. Run `python scripts/init_project.py` in the cloned repo (automatically detects a GitHub `origin`), or supply `--owner ACCOUNT --repo REPO`. This writes an ignored `.env` and fills the project display name. Review `.env` before sharing or deployment.
-4. Run `cd frontend && npm ci`. The template already includes its tested lockfile; the initializer updates package identities consistently in `package.json` and `package-lock.json`. Commit the initializer changes to your new repo.
-5. Start development as below. When your changes merge into `main`, GitHub Actions validates, builds, smoke-tests and publishes two matching images to GHCR.
+## Capture a recording (development)
+
+Install FFmpeg and FFprobe on the host, then install the backend as described below. Run:
+
+```sh
+python -m app.features.ingest --file /path/to/bird-video.mp4 --output ./recordings --seconds 30
+```
+
+For a camera accessible over a private network, set the environment variable PERCH_RTSP_URL locally and run:
+
+```sh
+python -m app.features.ingest --rtsp --output ./recordings --seconds 30
+```
+
+This makes one bounded recording, remuxes without re-encoding, checks that it contains video, and publishes a directory containing recording.mkv and metadata.json. Audio is retained if present. Play the MKV in VLC or inspect it with ffprobe. This is not a continuous recorder: connection failures are explicit, with no retry or outage recovery yet. A private VPN or other secure transport is required for remote RTSP; never expose the camera directly to the internet. Do not deploy the dashboard publicly until access control is configured and verified.
 
 ## Develop locally (fast refresh)
 
@@ -33,7 +43,24 @@ npm run dev                  # auto-generates API types, then serves http://loca
 
 The Vite dev proxy forwards `/api/*` to FastAPI. The browser uses **same-origin relative API URLs** in production, so neither CORS workarounds nor frontend rebuilds for each hostname are needed.
 
-**Docker-only local build and integration smoke check:** run `docker compose -f compose.dev.yaml up --build` from the repository root, then visit `http://localhost:8080` and exercise the real `/api/health` route through the web container. No host Python or Node installation is necessary for this mode. It builds and runs the same application images used for production; it does **not** hot reload code edits, and the full local lint/unit-test commands below still use Python and Node (GitHub CI runs those automatically). To run several projects simultaneously, change `DEV_PORT` in your ignored `.env`, or override the Compose project name with `--project-name`. This mode doesn't use Caddy or publish packages.
+**Docker-only local build and integration smoke check:** run `docker compose -f compose.dev.yaml up --build` from the repository root, then visit `http://localhost:8080` and exercise the real `/api/health` route through the web container. No host Python or Node installation is necessary for this mode. It builds and runs the same application images used for production; it does **not** hot reload code edits, and the full local lint/unit-test commands below still use Python and Node (GitHub CI can run them on demand). To run several projects simultaneously, change `DEV_PORT` in your ignored `.env`, or override the Compose project name with `--project-name`. This mode doesn't use Caddy or publish packages.
+
+## Actions: on demand only
+
+After these workflow changes are merged into the default branch, use GitHub Actions → CI (manual) → Run workflow, choose the branch and backend or full. Prefer local checks and batch changes. For a deployable release, manually run Build and publish matching containers on main; that runs full validation and the container smoke test, then publishes matched GHCR tags. Ordinary merges do not publish; a deliberate change to `.github/release-request` on main is an alternate explicit release trigger. Model weights, datasets and performance benchmarks stay outside hosted CI.
+
+## Containerized analysis experiment
+
+Copy docker-compose.yaml and .env.example (as .env) from the published release. Set IMAGE_TAG to that release's sha tag, set PERCH_UID and PERCH_GID to your host user IDs, and create data/ as your normal user. Do not start the web service or Caddy until authentication exists.
+
+```sh
+mkdir -p data
+docker compose --profile test pull analysis simulator
+docker compose --profile test run --rm analysis
+docker compose --profile test stop simulator
+```
+
+The first run downloads attributed demo clips and model weights, captures the simulated camera and runs YOLO, BioCLIP and BirdNET. Results and caches persist under data/. CPU/memory limits default to two cores and 5 GiB (first-run model initialization may need adjustment). No published host ports, no database, no model training and no automatic startup. The analysis image includes YOLO and OpenVINO, not RF-DETR; use the separate host experiment for that comparison. The demo uses an unpinned MediaMTX image; set a tested digest before a reproducible production deployment. The output is provisional and no model accuracy is implied.
 
 ## Deploy: only two files
 
@@ -64,7 +91,7 @@ AGENTS.md                  Canonical short coding-agent entrypoint
 CLAUDE.md                  Claude Code import of AGENTS.md
 .github/copilot-instructions.md   Copilot compatibility pointer
 docs/                      Product, architecture, ADRs, operations, roadmap
-scripts/init_project.py    Fill project identity and ignored .env
+scripts/init_project.py    Inherited template initializer (not needed for Perch)
 docker-compose.yaml        Production: prebuilt GHCR images only
 compose.dev.yaml           Local: build from sources
 .env.example               Nonsecret server configuration example
@@ -72,7 +99,7 @@ compose.dev.yaml           Local: build from sources
 
 ## Rules worth keeping
 
-- Keep `main` deployable. PR CI runs a small baseline of backend contracts, frontend interaction checks/types/build and Compose validation. The publication workflow reuses that same CI before publishing. **Do not grow permanent unit tests by default:** prefer a few meaningful end-to-end user journeys, with focused unit/invariant tests only where they protect something important. Consolidate and retire low-value tests.
+- Keep `main` deployable. CI is manual-only; ordinary commits, PR updates and merges do not launch builds. The default manual CI scope is backend-only; select full for frontend and Compose checks. The publication workflow reuses full CI before publishing. **Do not grow permanent unit tests by default:** prefer a few meaningful end-to-end user journeys, with focused unit/invariant tests only where they protect something important. Consolidate and retire low-value tests.
 - API contracts come **from the FastAPI OpenAPI schema**. `npm run check` and `npm run dev` regenerate `src/api/generated/schema.d.ts` from the backend before typechecking or serving; do not manually copy response interfaces between languages. Test failures and API errors are visible, not converted to fake success.
 - Keep docs brief but current. `AGENTS.md` points agents at the authoritative pages, and project-specific decisions belong in `docs/DECISIONS.md`.
 - Publish a commit-addressed tag and a moving `latest`; pin the same `IMAGE_TAG` for frontend and backend. Rolling forward a pair of tags is not a globally atomic operation, so prefer SHA pins for production.
@@ -80,4 +107,4 @@ compose.dev.yaml           Local: build from sources
 
 **Feedback loop:** after `npm ci`, run `pytest backend/tests` and `cd frontend && npm run check`; `check` regenerates API types, runs interaction tests, then typechecks/builds. For ongoing human/agent maintenance practices, see [docs/WORKFLOW.md](docs/WORKFLOW.md).
 
-See [PUBLISH_TO_GITHUB.md](PUBLISH_TO_GITHUB.md) to turn this folder into a GitHub template, [docs/OPERATIONS.md](docs/OPERATIONS.md) for deployment/rollback, and [docs/REUSE.md](docs/REUSE.md) for template-versus-shared-library decisions.
+See [docs/OPERATIONS.md](docs/OPERATIONS.md) for deployment/rollback and [docs/ROADMAP.md](docs/ROADMAP.md) for current work.
