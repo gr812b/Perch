@@ -51,10 +51,15 @@ def validate_media(path, minimum=2):
             raise RuntimeError(f"{path.name}: missing {kind}/{codec}")
         if int(matches[0].get("nb_read_packets", "0")) <= 0:
             raise RuntimeError(f"{path.name}: no actual {kind} packets")
+    # For files with explicit stream durations, reject gross A/V length mismatch.
+    lengths = [float(s["duration"]) for s in info["streams"]
+               if s["codec_type"] in ("video", "audio") and s.get("duration") not in (None, "N/A")]
+    if len(lengths) >= 2 and max(lengths) - min(lengths) > 1.0:
+        raise RuntimeError(f"{path.name}: A/V duration mismatch: {lengths}")
     if duration(info) < minimum:
         raise RuntimeError(f"{path.name}: only {duration(info):.2f}s, expected >= {minimum}s")
     # Decode both streams, not merely container headers.
-    run(["ffmpeg", "-v", "error", "-xerror", "-i", str(path),
+    run(["ffmpeg", "-v", "error", "-xerror", "-threads", "2", "-i", str(path),
          "-map", "0:v:0", "-map", "0:a:0", "-f", "null", "-"])
     return info
 
@@ -107,13 +112,23 @@ def prepare():
                             for s in src_info["streams"])
             if source["file"] == "cardinal.webm" and not has_audio:
                 raise RuntimeError("Cardinal source must have real audio")
-            args = prefix + ["-i", str(original)]
-            if not has_audio:
+            # Normalize video first: -shortest alone can leave audio extending
+            # seconds beyond video with irregular source timestamps/encoder buffering.
+            video = stage / f"{index:02d}-video.mp4"
+            run(prefix + ["-i", str(original), "-map", "0:v:0", "-an",
+                          "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25"]
+                + enc[:enc.index("-c:a")] + [str(video)])
+            video_seconds = duration(probe(video))
+            args = prefix + ["-i", str(video)]
+            if has_audio:
+                args += ["-i", str(original)]
+            else:
                 args += ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono"]
-            args += ["-map", "0:v:0", "-map", "0:a:0" if has_audio else "1:a:0",
-                     "-vf", "scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=25",
-                     "-af", "apad", "-shortest"]
-            run(args + enc + [str(normalized)])
+            args += ["-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
+                     "-af", "apad", "-t", str(video_seconds),
+                     "-c:a", "aac", "-ar", "48000", "-ac", "1", "-b:a", "96k"]
+            run(args + [str(normalized)])
+            video.unlink()
             d = duration(validate_media(normalized))
             timeline.append({"start": position, "end": position + d, "kind": "licensed_source",
                              "source": source["file"], "expected_visual_species": source["expected_visual_species"],
