@@ -1,1 +1,1 @@
-Retry explicit initial analysis release after cache initialization fix. 2026-12-08.
+Retry explicit initial release after correcting build-created cache ownership. 2026-12-08.
