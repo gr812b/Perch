@@ -1,0 +1,106 @@
+# Private recording lab; no dependency on the Perch web/API containers.
+name: perch-frigate
+services:
+  mqtt:
+    image: eclipse-mosquitto:2.1.4-alpine
+    restart: unless-stopped
+    user: "0:0"
+    environment:
+      MQTT_PASSWORD: ${FRIGATE_MQTT_PASSWORD:?Generate a unique password in .env}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        umask 077
+        mosquitto_passwd -b -c /tmp/perch-passwords perch "$$MQTT_PASSWORD"
+        chown mosquitto:mosquitto /tmp/perch-passwords
+        printf '%s\n' 'listener 1883' 'allow_anonymous false' 'password_file /tmp/perch-passwords' 'persistence false' 'user mosquitto' > /tmp/perch-mqtt.conf
+        exec mosquitto -c /tmp/perch-mqtt.conf
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_pub -h 127.0.0.1 -u perch -P \"$$MQTT_PASSWORD\" -t perch/health -m ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 128m
+
+  frigate:
+    image: ghcr.io/blakeblackshear/frigate:0.18.4
+    restart: unless-stopped
+    shm_size: 256m
+    mem_limit: ${FRIGATE_MEMORY:-4g}
+    cpus: "${FRIGATE_CPUS:-3}"
+    environment:
+      TZ: America/Toronto
+      FRIGATE_MQTT_PASSWORD: ${FRIGATE_MQTT_PASSWORD:?Generate a unique password in .env}
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    ports:
+      # Authenticated UI ONLY; use an SSH tunnel. Never publish 5000/8554/1883.
+      - "127.0.0.1:${FRIGATE_UI_PORT:-8971}:8971"
+    volumes:
+      - type: bind
+        source: ${FRIGATE_DATA_DIR:-../../data/frigate}/config
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${FRIGATE_MEDIA_DIR:-../../data/frigate/media}
+        target: /media/frigate
+        bind:
+          create_host_path: false
+      - type: tmpfs
+        target: /tmp/cache
+        tmpfs:
+          size: 536870912
+
+  simulator:
+    image: bluenviron/mediamtx:1.22.1
+    profiles: [replay]
+    restart: unless-stopped
+    environment:
+      MTX_RTSPTRANSPORTS: tcp
+    mem_limit: 128m
+
+  publisher:
+    image: ghcr.io/gr812b/perch-analysis:sha-eca59a3b1aaa28e246b3953bd25b85bd07306181
+    profiles: [replay]
+    restart: unless-stopped
+    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
+    init: true
+    cpus: "1"
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["ffmpeg"]
+    command: ["-nostdin", "-hide_banner", "-loglevel", "warning", "-re", "-stream_loop", "-1", "-i", "/data/replay/current/loop.mp4", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", "rtsp://simulator:8554/camera"]
+    depends_on: [simulator]
+    volumes:
+      - type: bind
+        source: ${PERCH_DATA_DIR:-../../data/perch}
+        target: /data
+        read_only: true
+        bind:
+          create_host_path: false
+
+  tools:
+    image: ghcr.io/gr812b/perch-analysis:sha-eca59a3b1aaa28e246b3953bd25b85bd07306181
+    profiles: [tools]
+    restart: "no"
+    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
+    init: true
+    cpus: "2"
+    mem_limit: 1g
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["python", "/lab.py"]
+    volumes:
+      - type: bind
+        source: ${PERCH_DATA_DIR:-../../data/perch}
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./lab.py
+        target: /lab.py
+        read_only: true
+        bind:
+          create_host_path: false
+# Only the project network; deliberately not on shared Caddy web.

@@ -1,0 +1,59 @@
+# Frigate 0.18.x. Copy only on first installation; edit persistent config thereafter.
+mqtt:
+  enabled: true
+  host: mqtt
+  port: 1883
+  user: perch
+  password: "{FRIGATE_MQTT_PASSWORD}"
+  topic_prefix: perch-frigate
+  client_id: perch-frigate
+auth:
+  enabled: true
+tls:
+  # HTTP is bound to host loopback only; SSH encrypts the remote connection.
+  enabled: false
+go2rtc:
+  streams:
+    backyard:
+      - rtsp://simulator:8554/camera
+ffmpeg:
+  output_args:
+    record: preset-record-generic-audio-copy
+detectors:
+  cpu:
+    type: cpu
+objects:
+  track:
+    - bird
+detect:
+  enabled: true
+  width: 640
+  height: 360
+  fps: 5
+record:
+  enabled: true
+  continuous:
+    days: 1
+  motion:
+    days: 0
+  alerts:
+    retain:
+      days: 1
+      mode: all
+  detections:
+    retain:
+      days: 1
+      mode: all
+snapshots:
+  enabled: true
+  retain:
+    default: 1
+cameras:
+  backyard:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/backyard
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record

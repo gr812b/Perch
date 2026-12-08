@@ -11,8 +11,8 @@ Updated 2026-12-08. The gift and its infrastructure take precedence over experim
 
 ## 1. Infrastructure (next implementation milestone)
 - [ ] Pin supported Frigate, MQTT, YA-WAMF, BirdNET-Go and simulator versions; review advisories and licenses.
-- [ ] Deploy isolated Frigate/go2rtc and MQTT on server using existing folder conventions; no public route.
-- [ ] Improve replay injector: licensed real clips, explicit manifest/timestamps, audio, empty/multi-bird/occlusion clips, controlled interruption/restart. Start with known cardinal and blue jay.
+- [ ] Deploy isolated Frigate/go2rtc and MQTT on server using existing folder conventions; no public route. Deployment files and [lab runbook](FRIGATE_LAB.md) authored; actual Docker/server checks pending.
+- [ ] Validate improved replay injector: licensed real clips, explicit manifest/timestamps, audio, empty/multi-bird/occlusion clips, controlled interruption/restart. Start with known cardinal and blue jay.
 - [ ] Verify input and output packet counts, audible recording, timestamp/coverage continuity, disconnect/recovery, continuous recording independently of detection, historical clip retrieval and retention.
 - [ ] Connect YA-WAMF and BirdNET-Go; run end-to-end real inference and verify visual journal and separate acoustic output. Measure combined CPU/RAM/disk and recovery; investigate Intel iGPU decoding/OpenVINO without assuming compatibility.
 
