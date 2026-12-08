@@ -43,7 +43,11 @@ npm run dev                  # auto-generates API types, then serves http://loca
 
 The Vite dev proxy forwards `/api/*` to FastAPI. The browser uses **same-origin relative API URLs** in production, so neither CORS workarounds nor frontend rebuilds for each hostname are needed.
 
-**Docker-only local build and integration smoke check:** run `docker compose -f compose.dev.yaml up --build` from the repository root, then visit `http://localhost:8080` and exercise the real `/api/health` route through the web container. No host Python or Node installation is necessary for this mode. It builds and runs the same application images used for production; it does **not** hot reload code edits, and the full local lint/unit-test commands below still use Python and Node (GitHub CI runs those automatically). To run several projects simultaneously, change `DEV_PORT` in your ignored `.env`, or override the Compose project name with `--project-name`. This mode doesn't use Caddy or publish packages.
+**Docker-only local build and integration smoke check:** run `docker compose -f compose.dev.yaml up --build` from the repository root, then visit `http://localhost:8080` and exercise the real `/api/health` route through the web container. No host Python or Node installation is necessary for this mode. It builds and runs the same application images used for production; it does **not** hot reload code edits, and the full local lint/unit-test commands below still use Python and Node (GitHub CI can run them on demand). To run several projects simultaneously, change `DEV_PORT` in your ignored `.env`, or override the Compose project name with `--project-name`. This mode doesn't use Caddy or publish packages.
+
+## Actions: on demand only
+
+After these workflow changes are merged into the default branch, use GitHub Actions → CI (manual) → Run workflow, choose the branch and backend or full. Prefer local checks and batch changes. For a deployable release, manually run Build and publish matching containers on main; that runs full validation and the container smoke test, then publishes matched GHCR tags. No merge automatically publishes a new image. Model weights, datasets and performance benchmarks stay outside hosted CI.
 
 ## Deploy: only two files
 
@@ -82,7 +86,7 @@ compose.dev.yaml           Local: build from sources
 
 ## Rules worth keeping
 
-- Keep `main` deployable. PR CI runs a small baseline of backend contracts, frontend interaction checks/types/build and Compose validation. The publication workflow reuses that same CI before publishing. **Do not grow permanent unit tests by default:** prefer a few meaningful end-to-end user journeys, with focused unit/invariant tests only where they protect something important. Consolidate and retire low-value tests.
+- Keep `main` deployable. CI is manual-only; ordinary commits, PR updates and merges do not launch builds. The default manual CI scope is backend-only; select full for frontend and Compose checks. The publication workflow reuses full CI before publishing. **Do not grow permanent unit tests by default:** prefer a few meaningful end-to-end user journeys, with focused unit/invariant tests only where they protect something important. Consolidate and retire low-value tests.
 - API contracts come **from the FastAPI OpenAPI schema**. `npm run check` and `npm run dev` regenerate `src/api/generated/schema.d.ts` from the backend before typechecking or serving; do not manually copy response interfaces between languages. Test failures and API errors are visible, not converted to fake success.
 - Keep docs brief but current. `AGENTS.md` points agents at the authoritative pages, and project-specific decisions belong in `docs/DECISIONS.md`.
 - Publish a commit-addressed tag and a moving `latest`; pin the same `IMAGE_TAG` for frontend and backend. Rolling forward a pair of tags is not a globally atomic operation, so prefer SHA pins for production.

@@ -2,6 +2,10 @@
 
 **Current scope:** local development only. Do not publish Perch through Caddy until authentication and media authorization are implemented and tested. The capture CLI runs on the development host, requires FFmpeg/FFprobe and is not included in the production containers. Store its output outside Git, restrict filesystem access and set a retention budget before continuous recording.
 
+## Release
+
+Once the manual workflows are on the default branch, dispatch Build and publish matching containers on main in GitHub Actions. It validates the full stack, smoke-tests the pair, and publishes SHA-addressed images and latest if the selected commit is still current main. A merge alone does not publish. Prefer the SHA tag of a successful release.
+
 ## Server baseline
 
 Place `docker-compose.yaml` and a filled `.env` together in `~/docker/compose/PROJECT/`. With `WEB_NETWORK=web`, Caddy and the app's `web` service must be on the same external Docker network. For app slug `demo`, point Caddy's reverse proxy to `demo-web:80`; do not point Caddy to the API container.

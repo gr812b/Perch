@@ -33,3 +33,7 @@ Start with one optical-zoom camera and its microphone. Preserve native media and
 ## ADR-0006: Private access (accepted)
 
 No public camera endpoints or unauthenticated media. Authentication and authorization for the dashboard/API are prerequisites to remote deployment. Do not commit private footage or network credentials. PostgreSQL is provisional; no database or worker service is introduced by the capture experiment.
+
+## ADR-0007: Manual Actions to conserve minutes (accepted)
+
+No automatic push or pull-request CI or publish triggers. Use local checks during iteration, manually dispatch backend or full CI for meaningful checkpoints, and dispatch a release on main only when ready. Release calls full CI and preserves the image smoke gate. ML experiments use local compute rather than hosted runners. This supersedes any earlier implied automatic publication policy.

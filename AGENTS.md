@@ -13,7 +13,7 @@ Build the **requested outcome**, not adjacent infrastructure. Inspect current so
 
 ## Tests that earn their place
 
-Prefer a **small, durable suite** covering actual user journeys and consequential integration boundaries. Write focused tests freely while developing, but do not automatically retain one permanent unit test per feature, helper or bug. Keep a test when it guards a meaningful failure mode not cheaply covered elsewhere; consolidate or retire redundant, brittle or low-value tests. Prefer a few representative end-to-end flows over large mock-heavy suites, while using small unit/contract tests for difficult algorithms and critical invariants. Keep routine CI fast; expensive or infrequent checks should be separately runnable.
+Prefer a **small, durable suite** covering actual user journeys and consequential integration boundaries. Write focused tests freely while developing, but do not automatically retain one permanent unit test per feature, helper or bug. Keep a test when it guards a meaningful failure mode not cheaply covered elsewhere; consolidate or retire redundant, brittle or low-value tests. Prefer a few representative end-to-end flows over large mock-heavy suites, while using small unit/contract tests for difficult algorithms and critical invariants. Keep routine CI fast; expensive or infrequent checks should be separately runnable. GitHub Actions is manual-only: batch meaningful changes, prefer local checks, dispatch backend-only or full CI selectively, and publish containers explicitly from main. Never add automatic push/PR triggers or dispatch a release just to check formatting. Do not download ML models/datasets in CI.
 
 ## Normal verification
 

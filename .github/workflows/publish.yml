@@ -1,7 +1,6 @@
 name: Build and publish matching containers
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -12,11 +11,15 @@ concurrency:
 
 jobs:
   validate:
+    if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/ci.yml
+    with:
+      scope: full
 
   publish:
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
