@@ -217,9 +217,9 @@ def acoustic(media, directory, executable, threads, confidence):
     ], check=True, timeout=300)
     subprocess.run([
         executable, str(wav), "-o", str(results), "--birdnet", "3.0",
-        "--rtype", "csv", "--min_conf", str(confidence), "--threads", str(threads),
-        "--n_workers", "1", "--split_tables",
-    ], check=True, timeout=3600)
+        "--rtype", "csv", "--min_conf", str(confidence),
+        "--n_workers", "1", "--n_producers", "1", "--split_tables",
+    ], check=True, timeout=3600, env={**os.environ, "OMP_NUM_THREADS": str(threads), "MKL_NUM_THREADS": str(threads)})
     tables = sorted(results.rglob("*.BirdNET.results.csv"))
     if len(tables) != 1:
         raise RuntimeError("Expected exactly one per-file BirdNET CSV; check analyzer version")
@@ -314,7 +314,7 @@ def main():
         0.1 <= args.fps <= 10 and 1 <= args.threads <= 32 and args.imgsz >= 32
         and args.tile >= 0 and 0 <= args.overlap < 1 and 0 < args.confidence <= 1
         and 0 < args.track_iou <= 1 and 0 < args.max_gap <= 60
-        and 0 < args.audio_confidence <= 1
+        and 0 < args.audio_confidence <= 0.99
         and not (args.export_openvino and args.model == "rfdetr-nano")
     ):
         parser.error("Invalid analysis settings")
