@@ -38,4 +38,4 @@ Run one command at a time; repeat with threads 1 and 4 if appropriate. For memor
 
 ## Status
 
-Harness written; actual optional detector imports, model weights, dataset download and server timings have not yet been verified. Unit tests only protect matching and tiling math. Next: real annotated predictions and model/version/weight hashes, then surveillance and video evaluation.
+Image-level COCO benchmark harness not yet run on the annotated dataset. Separate real-video runs with YOLOv8n, YOLO11n and YOLO11s succeeded on the server; see [EXPERIMENTS.md](EXPERIMENTS.md) for measured results. RF-DETR, tiled/OpenVINO comparisons and representative annotated evaluation remain pending.

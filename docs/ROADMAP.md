@@ -1,18 +1,38 @@
 # Current status / next work
 
-- [x] Template copied; Perch identity and project requirements.
-- [x] Bounded local/RTSP capture CLI and media metadata (implementation).
-- [x] Model/dataset research and CPU benchmark harness (actual ML runs pending).
-- [x] Add opt-in containerized CPU analysis and simulated camera profile; build/runtime verification tracked separately.
-- [ ] Validate baseline locally or in a deliberate manual CI run; exercise real FFmpeg tests.
-- [x] Implement bounded file/RTSP analysis CLI, clip-local tracking, optional BioCLIP and BirdNET adapters, review artifacts, and simulator recipe (actual model and RTSP runs pending).
-- [ ] Run small annotated detector experiments on existing footage; compare full-frame/tiled and CPU runtimes.
-- [ ] Implement visual tracking/classification and separate BirdNET acoustic events; measure errors.
-- [ ] Implement continuous recording, gap tracking, retention, reconnects, and private transport.
-- [ ] Rehearse integration with replayed files and a local RTSP simulator, including interruptions and audio/no-audio inputs.
-- [ ] Implement persistence, review, authenticated playback and statistics once inference outputs are established.
-- [ ] Prepare recipient-friendly commissioning: camera setup instructions, secure network setup, diagnostic checks, remote configuration and visible disconnected/unverified states.
-- [ ] First physical installation at recipient site: verify actual focus, field of view, weather suitability, Wi-Fi, RTSP/audio and secure transport; run a soak test and annotate real footage.
-- [ ] Evaluate real-world accuracy; individual recognition remains experimental.
+Updated 2026-12-08. The gift and its infrastructure take precedence over experimental algorithms. See [requirements](REQUIREMENTS.md) for acceptance criteria, [architecture](ARCHITECTURE.md) for boundaries, [decisions](DECISIONS.md) for rationale, [experiment log](EXPERIMENTS.md) for evidence and [model evaluation](MODEL_EVALUATION.md) for research.
 
-The camera will not be available for physical testing before gifting. Develop and rehearse with existing licensed footage and simulated streams first; keep first-install validation explicit and do not require the recipient to debug the software. No production exposure before authentication and storage safeguards exist. Synthetic tests and public datasets do not establish actual yard performance.
+## Completed prototype
+- [x] React/FastAPI template, typed API, on-demand CI and GHCR release; successful release [47989257483](https://github.com/gr812b/Perch/actions/runs/47989257483).
+- [x] Bounded FFmpeg capture, CPU benchmark harness, opt-in analysis image and RTSP simulator, evidence outputs.
+- [x] Real server test: video capture, YOLOv8n, BioCLIP 2, BirdNET model initialization; audio FAILED (zero captured packets).
+- [x] Same-clip YOLOv8n/YOLO11n/YOLO11s comparison; YOLO11s promising, tracking still fragments.
+- [x] Initial literature and existing application review; user evaluated YA-WAMF UI, prefers own gift experience.
+
+## 1. Infrastructure (next implementation milestone)
+- [ ] Pin supported Frigate, MQTT, YA-WAMF, BirdNET-Go and simulator versions; review advisories and licenses.
+- [ ] Deploy isolated Frigate/go2rtc and MQTT on server using existing folder conventions; no public route.
+- [ ] Improve replay injector: licensed real clips, explicit manifest/timestamps, audio, empty/multi-bird/occlusion clips, controlled interruption/restart. Start with known cardinal and blue jay.
+- [ ] Verify input and output packet counts, audible recording, timestamp/coverage continuity, disconnect/recovery, continuous recording independently of detection, historical clip retrieval and retention.
+- [ ] Connect YA-WAMF and BirdNET-Go; run end-to-end real inference and verify visual journal and separate acoustic output. Measure combined CPU/RAM/disk and recovery; investigate Intel iGPU decoding/OpenVINO without assuming compatibility.
+
+## 2. Gift readiness
+- [ ] Inspect provider API and available data; decide adapter vs other integration based on evidence, not fork by default.
+- [ ] Implement Perch observation store/API and recipient-facing mobile-first nature journal; real live/clip playback, photos, search, species/history, favorites, notifications and statistics.
+- [ ] Implement authentication, media authorization, backups/restore and private administration; test unauthorized access, failure states and rollback before Caddy exposure.
+- [ ] Annotate public replay sequences and evaluate reference recognition and product acceptance criteria. Unknown labels and observation gaps explicit; no claim of field accuracy.
+- [ ] Rehearse recipient workflow, commissioning instructions and a soak test; make the gift useful even if research is suspended.
+
+## 3. Commissioning
+- [ ] Confirm camera model, winter rating, aim/focus, real Wi-Fi/upload and secure connection with physical hardware; test camera audio and recovery.
+- [ ] Confirm privacy/retention consent, measure actual bitrate, select disk if justified and start continuous archive; preserve research samples before expiry.
+- [ ] Validate representative real-world performance and report limitations. Recipient should not debug infrastructure.
+
+## 4. Research (parallel only when it cannot jeopardize gift)
+- [ ] Establish encounter definition and held-out annotations including random negatives and simultaneous birds.
+- [ ] Evaluate detection/association baselines, larger/wildlife-specific models, OpenVINO, tiling and sampling rates; compare against YA-WAMF/Frigate.
+- [ ] Test temporal gap recovery, optical flow, smoothing, multi-frame species inference, calibration and adaptive inference under a fixed compute budget.
+- [ ] Investigate site-specific active learning and fine-tuning, spatial occupancy and duration bias, then persistent individual recognition with valid ground truth.
+- [ ] Promote only validated improvements to production provider, retaining baseline and rollback.
+
+No hosted CI for documentation or ML experiments. No physical camera or production installation verified yet. No new hardware purchase or final detector commitment required now.

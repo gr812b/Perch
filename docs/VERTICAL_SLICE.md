@@ -89,3 +89,7 @@ Run local focused tests with `pytest backend/tests/test_analysis.py backend/test
 ## Verification checkpoint
 
 A local standalone smoke test of the media commands and visual core (with explicitly injected fixed boxes, not real model predictions) passed: 3 seconds of synthetic video and PCM audio, lossless remux, six sampled frames at 2 fps, one clip-local track, six frame records, a saved crop, FFmpeg-decodable preview and extracted 48 kHz mono WAV. The coding environment cannot download pretrained models or run Docker/MediaMTX. It did not execute the complete checked-out repository test suite, actual wildlife models or the RTSP rehearsal. Do not infer accuracy, performance on the server, or CI status from that smoke test. Run the commands above on a network-enabled development host next.
+
+### Server checkpoint (2026-12-08)
+
+The published analysis image ran on the target server. Both demo clips downloaded; simulated RTSP video capture, real YOLO and BioCLIP inference succeeded. BirdNET weights and runtime initialized, but the captured audio stream contained no packets and the WAV was header-only. Three same-clip detector comparisons completed. See [EXPERIMENTS.md](EXPERIMENTS.md) for results and limits. This is the experimental pipeline, not the intended continuous recorder; next milestone is Frigate integration, including audio and recovery checks.

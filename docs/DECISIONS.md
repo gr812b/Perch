@@ -41,3 +41,23 @@ No automatic push or pull-request CI or publish triggers. Use local checks durin
 ### Explicit release marker exception
 
 Ordinary commits still never trigger CI. A deliberate edit to `.github/release-request` on main may request a release when the connector cannot dispatch workflows. This is equivalent to pressing Run workflow, not continuous integration. The analysis image is opt-in and uses a bind mount; its model weights are fetched on the host, not in hosted CI. Formatting is reported but does not block a release; correctness checks remain required.
+
+## ADR-0008: Gift first; science independent (accepted, 2026-12-08)
+
+Deliver a useful, low-friction private wildlife journal and live camera. Research must not block or destabilize the gift. Acceptance criteria live in REQUIREMENTS.md; advanced identity/behavior are optional. Perch owns its eventual user-facing experience because the existing YA-WAMF UI was not sufficiently appealing or easy to customize in an initial user review.
+
+## ADR-0009: Reuse Frigate for production recording (accepted direction, integration pending)
+
+Supersedes the production recorder portion of ADR-0005, not its evidence-first principle. Prefer Frigate/go2rtc for recording, live streams, retrieval and retention rather than building our own NVR. Retain bounded capture as a research utility. One continuous archive, recording independent of detection, shared read access for production and research. Validate audio, security, recovery and resources before committing to deployment.
+
+## ADR-0010: YA-WAMF baseline, no immediate fork (accepted)
+
+Evaluate YA-WAMF and BirdNET-Go against simulated footage. Use an adapter to Perch's API if supported; copy appropriately licensed components only with attribution/compliance; reconsider a fork only if demonstrated constraints justify its ongoing cost. Perch is both gift application and separately isolated experimental engine, not a second permanent recorder. No claim of YA-WAMF accuracy or API compatibility until tested.
+
+## ADR-0011: Encounter-level measurement and compute-aware research (accepted)
+
+Object detectors supply noisy frame observations, not visits. Evaluate visit recall/precision, duration, counts, occupancy and species coverage/precision alongside conventional detection and tracking metrics and compute. Compare weaker detectors plus temporal processing against stronger independent-frame baselines. Preserve all evidence and versioned results; research novelty is a question, not an assumption. YOLO11 Small is a provisional experimental baseline based on one clip, not a final model selection.
+
+## ADR-0012: Continuous research archive and replay (accepted direction; purchase pending)
+
+Maintain deterministic licensed replay with expected events and disconnect cases. With owner's permission, retain a rolling continuous archive initially (60–90 days proposed), including empty and missed-visit footage, plus protected evaluation clips and long-lived metadata. Size disk from measured bitrate, network and retention; 8–12 TB is a candidate, no purchase decision. Record once; no inference-dependent deletion during the research period. Preserve randomized ground-truth samples, not only detections. See OPERATIONS.md.

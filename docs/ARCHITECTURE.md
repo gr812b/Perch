@@ -16,8 +16,45 @@ browser -> Caddy HTTPS -> nginx web container (static Vite React)
 
 Keep domain complexity in the appropriate feature rather than hiding it in a generic helper, a global hook, or duplicated frontend/backend logic. For stateful functionality, design persistence, migration, authorization, backup and restore based on that project's data and trust boundaries; the starter intentionally implements none of these.
 
-## Media and observation boundaries
+## Target media and observation boundaries (accepted direction; not deployed)
 
-Current: host CLI (app.features.ingest) -> FFmpeg stream copy -> FFprobe -> local recording directory and capture manifest. Each capture has a unique ID and UTC process start/end, not asserted sensor timestamps. The CLI is not yet an always-on service or included in the app image.
+```text
+Fixed camera OR replay publisher
+    -> private encrypted transport (local isolated network for replay)
+    -> Frigate / go2rtc -> continuous original-quality recording archive
+          |                     |
+          | events/live         | time-range clips or read-only segments
+          v                     v
+       YA-WAMF             Perch experimental worker
+       reference provider  independent replay / research
+          |                     |
+          +---- provider adapters ----+
+                                      v
+BirdNET-Go (separate audio) ---> Perch observation API/store
+                                      |
+                             Perch React gift UI
+```
 
-Planned: source adapter (private RTSP or completed uploads) -> bounded recorder -> visual and acoustic inference -> observations/tracks -> reviewed encounters -> optional persistent identities. Keep raw observations and versioned inferences distinct; associate audio and video by time without asserting a common source. Separate visual-zone visit counts from acoustic presence. Store sensor uptime and gaps as first-class data. PostgreSQL and filesystem media are candidate persistence choices; add migrations and tested backup/restore when implementing the observation store. Do not expose raw streams or storage directly to browsers.
+Frigate is the intended recording owner: ingest once, record continuously independently of AI triggers, manage retention, provide live view and historical time-range retrieval. Validate this choice in the next integration milestone. go2rtc is the restreaming layer; prefer one upstream stream rather than multiple remote consumers. Test actual audio, timestamps, reconnections and gaps. MQTT is private and authenticated. Perch's bounded FFmpeg capture is retained as a useful experimental tool, not the planned production recorder.
+
+YA-WAMF (YetAnother-WhosAtMyFeeder) is a provisional recognition/reference application, not the committed gift UI. Evaluate it end-to-end, including event dependencies, latency, North American species coverage, squirrel support and resource use. Prefer an API adapter, or small licensed reusable modules, over an immediate fork. Verify API contracts, authentication, version stability and license obligations before implementation. If no adequate adapter exists, revisit the choice rather than coupling to its private DB. BirdNET-Go is a candidate acoustic provider; validate independently.
+
+Perch owns the gift frontend and typed observation API, with interchangeable production observation providers. Initially import verified YA-WAMF observations if feasible; later switch to validated Perch results without changing recipient workflows. Keep research runs isolated from recording and production recognition, with CPU/RAM limits, explicit version promotion and rollback. Avoid counting observations from two providers as two visits. Do not automatically publish experimental results to the gift.
+
+## Storage and retrieval
+
+Follow the host convention, separate compose config from persistent data:
+- docker/compose/{frigate,yawamf,birdnet-go,perch}/: service configuration and ignored secrets; determine exact deployment layout during integration.
+- docker/data/frigate/config/: configuration and recording index; media/recordings/: single continuous archive (dedicated disk mount when available); exports/: intentionally protected clips.
+- docker/data/yawamf/ and docker/data/birdnet-go/: each service's own supported databases, config, models and necessary derived media.
+- docker/data/perch/: existing prototype recordings, comparison runs and caches; future database/, datasets/, models/, artifacts/ for research metadata and derivatives. Do not migrate existing files without a deliberate plan.
+
+Exact third-party mount paths must be verified against pinned versions. Perch queries Frigate's time-range clip API (see [HTTP API](https://docs.frigate.video/integrations/api/)) or reads original recording segments read-only for bulk work. Verify timestamp, gap and codec handling; never mutate Frigate's index directly. YA-WAMF may retain small derived event media; avoid a second continuous archive. Perch does not write other services' databases. Preserve selected research clips with checksums and provenance before rolling retention expires.
+
+Core records: recording/coverage interval (camera, UTC timestamps, gaps, media locator/hash); encounter hypothesis (zone, interval, trajectory, species alternatives, observed versus inferred portions); evidence (raw boxes/scores, crops, embeddings, acoustic events); human annotation (including negatives, uncertain labels and revision); analysis run (code/model/weight versions, settings, source IDs, timing, resources). Distinguish provider IDs, clip-local tracks, visits and persistent identity hypotheses. Separate raw evidence, human labels and versioned inference. A production selection points to a chosen provider/run, never silently overwrites historical results. Database choice is open; add migrations, backup/restore and authorization when implementing.
+
+## Trust and operational boundaries
+
+Camera accessible only through a private network/VPN or equivalent secure transport. Frigate administration stays private; its unauthenticated internal API (commonly port 5000, verify installed version) is never routed through public Caddy. Keep restreaming ports, MQTT and provider APIs internal. Only authenticated Perch HTTPS through Caddy for the recipient; enforce media authorization server-side, not just in React. No raw storage exposure or arbitrary proxy paths. Pin tested images, track upstream security advisories, test upgrades and access denial. Frigate's maturity does not prove security of our deployment.
+
+See [requirements](REQUIREMENTS.md), [operations](OPERATIONS.md) and [roadmap](ROADMAP.md).

@@ -2,7 +2,7 @@
 
 Self-hosted bird observatory. Start with one outdoor camera and microphone, preserve source evidence, and build reliable visual encounters and separate acoustic observations.
 
-Current milestone: bounded media capture, optional detector benchmark and file/simulated-camera analysis experiment. See [vertical slice](docs/VERTICAL_SLICE.md) for setup and test data. No live dashboard, authentication or automatic recording service yet. Real model and RTSP verification pending.
+Current milestone: establish reliable Frigate/go2rtc recording and replay, then evaluate YA-WAMF and BirdNET-Go as reference providers for the Perch gift UI. The bounded analysis prototype has run on the real server (video, YOLO and BioCLIP succeeded; simulated capture lost audio). See [roadmap](docs/ROADMAP.md), [gift requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md), [experiment results](docs/EXPERIMENTS.md) and [research plan](docs/MODEL_EVALUATION.md). No production recorder, live wildlife dashboard or authentication deployed yet. The following commands are for the existing experimental prototype, not the planned production NVR.
 
 Copy .env.example to .env for Compose configuration. Never commit camera credentials, recordings or secrets.
 

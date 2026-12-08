@@ -1,0 +1,26 @@
+# Experiment log
+
+## 2026-12-08: first real simulated-camera inference
+
+Evidence: operator terminal output and reviewed capture bundle from the test host; raw footage, full JSON and model files remain off Git. Capture ID 95527937dccf4071afff052762bc014b. Release sha-eca59a3b1aaa28e246b3953bd25b85bd07306181; [successful build](https://github.com/gr812b/Perch/actions/runs/47989257483). Host i5-8600K, CPU analysis container limited to 2 cores / 5 GiB, sampling 2 FPS, input size 640, confidence 0.25, full frame, IoU association threshold 0.2, max gap 2. Ultralytics 8.4.230, Torch 2.7.1+cpu. Image pull reported 1.715 GB; model weights fetched separately. Demo clips downloaded with attribution and SHA-256. See scripts/fetch_demo_media.py for sources.
+
+- One visible Northern Cardinal in all 28 sampled frames (visual review). 23 frames with detections, three frames with duplicate boxes, four clip-local tracks.
+- First visual pass 6.182 s (4.53 sampled frames/s), excluding model initialization, species and audio; not sustained 4K throughput. BioCLIP 2 ranked Northern Cardinal first for all four crops against six supplied species. Cosine scores ~0.676–0.721; not calibrated probabilities and no accepted label. This is one animal, not four independent species trials.
+- Tracking: at 5.0–5.5 s, about 78 px horizontal movement reduced IoU to 0.127 below threshold. Additional tracks from nested part-box detections. Offline coordinate replay in prior investigation reportedly reduced 4 tracks to 2 with containment suppression and to 1 with center-displacement matching (23 associated detections). Not committed; requires multi-bird testing to rule out merging distinct animals.
+- Audio failure: extracted WAV 78 bytes, BirdNET initialized but reported zero duration and zero detections. Source cardinal.webm ffprobe counted 562 VP8 video and 1,022 Vorbis audio packets; captured recording.mkv contained 349 H.264 video packets and zero AAC packets despite declared stream. Video starts at 1.043 s. Audio lost somewhere in simulation/transcode/transport/capture, not established exactly where. Do not interpret absent audio as silence or a negative acoustic observation. Validate actual packets/duration and coverage in new recorder. Standalone diagnostic container hit permission denied; use configured Compose UID/GID rather than weakening access permissions.
+
+## 2026-12-08: controlled same-clip model comparison
+
+Operator reran bounded file analysis from the captured MKV with same sampling settings and no acoustic/species inference. Summary from observations.json and frames.jsonl:
+
+| Model | Frames with any detection | Frames with multiple boxes | Mean raw score | Tracks | Visual wall seconds | Sampled FPS |
+|---|---:|---:|---:|---:|---:|---:|
+| YOLOv8n | 23/28 | 3 | .395 | 4 | 4.09 | 6.85 |
+| YOLO11n | 28/28 | 1 | .509 | 3 | 4.03 | 6.95 |
+| YOLO11s | 28/28 | 0 | .852 | 3 | 5.54 | 5.05 |
+
+Local run IDs under comparison/{model}/: yolov8n 66366e0c15414adcab15016b87a4d27a; yolo11n 5bd827d3c6bf4efa8713457102e4e47a; yolo11s ee32db595e4b47adb42f05b35696a247. Use original JSON for further analysis. Do not compare raw confidence as a calibrated cross-model accuracy measure. Frame coverage is not verified box-level precision/recall; newer model outputs have not been manually matched to ground truth boxes. YOLO11s is encouraging (no duplicate frames, 100% frame coverage, >2x nominal sample rate), but three tracks despite full coverage exposes association as a separate failure mode. One easy clip is insufficient to select a production model. No peak memory, sustained mixed-service throughput, 4K or GPU tests yet.
+
+## Evidence standard for subsequent runs
+
+Record source manifest and hash, annotated split, environment/image/weight hashes, thresholds, actual time base and coverage, repeated wall/CPU/RAM/energy measurements where feasible, errors and raw outputs. Report sample counts and uncertainty; hold out by encounter/day/site. Preserve failures and negatives. A changed setting is a new run, not an overwritten result. See MODEL_EVALUATION.md.
