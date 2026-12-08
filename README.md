@@ -51,16 +51,16 @@ After these workflow changes are merged into the default branch, use GitHub Acti
 
 ## Containerized analysis experiment
 
-Copy docker-compose.yaml and .env.example (as .env) from the published release. Set IMAGE_TAG to that release's sha tag, set PERCH_UID and PERCH_GID to your host user IDs, and create data/ as your normal user. Do not start the web service or Caddy until authentication exists.
+Copy the current docker-compose.yaml and .env.example (as .env) from main; pin the published image SHA in .env. Set IMAGE_TAG to that release's sha tag, set PERCH_UID and PERCH_GID to your host user IDs, and create ../../data/perch as your normal user (or set PERCH_DATA_DIR to an absolute path). Do not start the web service or Caddy until authentication exists.
 
 ```sh
-mkdir -p data
+mkdir -p ../../data/perch
 docker compose --profile test pull analysis simulator
 docker compose --profile test run --rm analysis
 docker compose --profile test stop simulator
 ```
 
-The first run downloads attributed demo clips and model weights, captures the simulated camera and runs YOLO, BioCLIP and BirdNET. Results and caches persist under data/. CPU/memory limits default to two cores and 5 GiB (first-run model initialization may need adjustment). No published host ports, no database, no model training and no automatic startup. The analysis image includes YOLO and OpenVINO, not RF-DETR; use the separate host experiment for that comparison. The demo uses an unpinned MediaMTX image; set a tested digest before a reproducible production deployment. The output is provisional and no model accuracy is implied.
+The first run downloads attributed demo clips and model weights, captures the simulated camera and runs YOLO, BioCLIP and BirdNET. Results and caches persist under docker/data/perch/ by default, separate from docker/compose/perch/. CPU/memory limits default to two cores and 5 GiB (first-run model initialization may need adjustment). No published host ports, no database, no model training and no automatic startup. The analysis image includes YOLO and OpenVINO, not RF-DETR; use the separate host experiment for that comparison. The demo uses an unpinned MediaMTX image; set a tested digest before a reproducible production deployment. The output is provisional and no model accuracy is implied.
 
 ## Deploy: only two files
 

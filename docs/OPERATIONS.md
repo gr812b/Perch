@@ -24,7 +24,7 @@ Prefer `IMAGE_TAG=sha-<40-hex-main-commit-sha>` over `latest`, changing only one
 
 ## Backups and data policy
 
-Web/API remain stateless; analysis bind-mounts ./data with model caches and recordings. Back up recordings and provenance separately; never publish them. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
+Web/API remain stateless; analysis bind-mounts PERCH_DATA_DIR (default ../../data/perch relative to docker/compose/perch) with model caches and recordings. Create this directory as your host user before running the test; Compose will not silently create a root-owned directory. Back up recordings and provenance separately; never publish them. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
 
 ## Common issues
 
