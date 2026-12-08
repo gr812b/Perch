@@ -24,3 +24,7 @@ Local run IDs under comparison/{model}/: yolov8n 66366e0c15414adcab15016b87a4d27
 ## Evidence standard for subsequent runs
 
 Record source manifest and hash, annotated split, environment/image/weight hashes, thresholds, actual time base and coverage, repeated wall/CPU/RAM/energy measurements where feasible, errors and raw outputs. Report sample counts and uncertainty; hold out by encounter/day/site. Preserve failures and negatives. A changed setting is a new run, not an overwritten result. See MODEL_EVALUATION.md.
+
+## 2026-12-08: replay preparation media check
+
+New standalone Frigate lab authored (see FRIGATE_LAB.md). Local environment had FFmpeg 7.1.5 but no Docker and could not reach GitHub raw files. Exercised the equivalent media commands on the earlier cardinal capture (video-only) with an explicitly synthetic 1 kHz tone added, not original birdsong. Initial one-pass normalization using apad/shortest produced video duration 13.920s and audio 17.557s, exposing a boundary bug. Changed to normalize video first, then trim/pad audio to its measured duration; decoded both streams successfully (348 H264 packets, 654 AAC packets, both 13.920s). Concatenated two normalized copies with 8s gray/silent gaps: 43.840s video, 43.861s audio, 1,096 video packets, 2,060 audio packets, decoded both successfully. Original licensed source replay, actual MediaMTX publication, Frigate schema/container, indexed historical clips, MQTT, browser playback and recovery remain untested until server run. This is a media-command check, not end-to-end verification.
