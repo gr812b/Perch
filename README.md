@@ -2,7 +2,7 @@
 
 Self-hosted bird observatory. Start with one outdoor camera and microphone, preserve source evidence, and build reliable visual encounters and separate acoustic observations.
 
-Current milestone: local capture experiment plus the starter web/API connection. No live dashboard, authentication, AI inference or automatic recording service yet.
+Current milestone: bounded media capture, optional detector benchmark and file/simulated-camera analysis experiment. See [vertical slice](docs/VERTICAL_SLICE.md) for setup and test data. No live dashboard, authentication or automatic recording service yet. Real model and RTSP verification pending.
 
 Copy .env.example to .env for Compose configuration. Never commit camera credentials, recordings or secrets.
 

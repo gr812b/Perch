@@ -24,7 +24,7 @@ Reference: https://huggingface.co/imageomics/bioclip-2 and https://birdnet-team.
 
 ## Data first
 
-Use an appropriately licensed local wildlife clip containing birds and ambient audio. Record its URL, license and annotation provenance locally. For detector evaluation rather than pipeline playback see CPU_BENCHMARK.md and MODEL_EVALUATION.md. A short COCO image smoke test does not establish surveillance accuracy; FBD-SV provides annotated video. No licensed asset is bundled.
+Use an appropriately licensed local wildlife clip containing birds and ambient audio. Record its URL, license and annotation provenance locally. For detector evaluation rather than pipeline playback see CPU_BENCHMARK.md and MODEL_EVALUATION.md. A short COCO image smoke test does not establish surveillance accuracy; FBD-SV provides annotated video. No licensed asset is bundled. Download two CC BY 2.0 smoke clips (singing cardinal and feeder blue jay) with source attribution and hashes using `python scripts/fetch_demo_media.py data/demo`. Retain sources.json alongside any modified/annotated outputs you share; the source names are clip-level expectations, not frame labels or independent accuracy evidence.
 
 Create a local candidate list, one common/scientific name per line, based on the clip. Include plausible alternatives; the output is a closed-list cosine ranking, not accepted identity or a calibrated probability. The example list below is just a demonstration, not an Ottawa checklist.
 
@@ -38,7 +38,7 @@ Run from data/ so downloaded weights and outputs are ignored:
 
 ```sh
 cd data
-python -m app.features.analyze --file /absolute/path/birds.mp4 --seconds 30 \
+python -m app.features.analyze --file demo/cardinal.webm --seconds 20 \
   --output recordings --threads 2 --fps 2 --species species.txt \
   --birdnet "$PWD/.venv-audio/bin/birdnet-analyze"
 ```
@@ -47,7 +47,14 @@ First run can instead omit --species and --birdnet to isolate detection and trac
 
 ## Simulate RTSP
 
-In a second terminal, with Docker on the development machine, run a loopback-only MediaMTX test server (official image; pin a tested version/digest when known):
+For a one-command rehearsal from data/ with the vision environment active, use:
+
+```sh
+bash ../scripts/replay_camera.sh demo/cardinal.webm --seconds 20 --output recordings --threads 2 --fps 2 \\
+  --species species.txt --birdnet "$PWD/.venv-audio/bin/birdnet-analyze"
+```
+
+This starts and cleans up its own loopback server and FFmpeg publisher; it does not change the production stack. It has not been executed in the coding environment. For manual control and disconnect tests, in a second terminal, with Docker on the development machine, run a loopback-only MediaMTX test server (official image; pin a tested version/digest when known):
 
 ```sh
 docker run --rm --name perch-simulator -p 127.0.0.1:8554:8554 bluenviron/mediamtx:latest
