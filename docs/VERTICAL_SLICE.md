@@ -50,7 +50,7 @@ First run can instead omit --species and --birdnet to isolate detection and trac
 For a one-command rehearsal from data/ with the vision environment active, use:
 
 ```sh
-bash ../scripts/replay_camera.sh demo/cardinal.webm --seconds 20 --output recordings --threads 2 --fps 2 \\
+bash ../scripts/replay_camera.sh demo/cardinal.webm --seconds 20 --output recordings --threads 2 --fps 2 \
   --species species.txt --birdnet "$PWD/.venv-audio/bin/birdnet-analyze"
 ```
 
@@ -85,3 +85,7 @@ Each successful capture contains recording.mkv, metadata.json, analysis/annotate
 Use `/usr/bin/time -v` around runs to measure peak RAM and CPU; the reported visual processing includes decode and preview encoding but not model initialization or acoustic inference. Two threads is a starting point, not a resource limit. Fixed-grid visual timestamps and extracted audio timestamps are relative to their own streams; no temporal fusion or cross-visit identity is asserted.
 
 Run local focused tests with `pytest backend/tests/test_analysis.py backend/tests/test_ingest.py backend/tests/test_benchmark.py` from repository root with FFmpeg, CV2 and Pillow installed. The integration fixture explicitly injects a fake detector and only exercises wiring, never model accuracy. No GitHub Actions dispatch required. Real model, real dataset, and actual RTSP checks must be reported separately.
+
+## Verification checkpoint
+
+A local standalone smoke test of the media commands and visual core (with explicitly injected fixed boxes, not real model predictions) passed: 3 seconds of synthetic video and PCM audio, lossless remux, six sampled frames at 2 fps, one clip-local track, six frame records, a saved crop, FFmpeg-decodable preview and extracted 48 kHz mono WAV. The coding environment cannot download pretrained models or run Docker/MediaMTX. It did not execute the complete checked-out repository test suite, actual wildlife models or the RTSP rehearsal. Do not infer accuracy, performance on the server, or CI status from that smoke test. Run the commands above on a network-enabled development host next.
