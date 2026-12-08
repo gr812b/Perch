@@ -7,8 +7,9 @@ Target: i5-8600K (six cores, AVX2), around 7 GiB available RAM, shared host. No 
 Use a separate Python 3.12 virtual environment on a development machine or server. Install CPU PyTorch first and then the optional detector packages. Ultralytics is AGPL/commercial; this is a local evaluation, not a license determination for shipping a product. RF-DETR Nano is a second candidate. Check exact package and checkpoint licenses before redistributing. Do not run unknown checkpoints from untrusted sources.
 
 ```sh
-python3.12 -m venv .venv-bench
-source .venv-bench/bin/activate
+mkdir -p data
+python3.12 -m venv data/.venv-bench
+source data/.venv-bench/bin/activate
 python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
 python -m pip install -e ./backend ultralytics pillow
 # Optional, separate comparison:
@@ -16,7 +17,7 @@ python -m pip install rfdetr openvino
 python -m pip freeze > data/benchmark-environment.txt
 ```
 
-Create data/ first. On a fresh Ubuntu 24.04 system python3.12-venv may need installing. Package compatibility and model downloads have not yet been exercised in this environment. Keep generated weights, exports and reports inside ignored data/ or models/. Run model commands from data/ to avoid writing downloaded weights into the repo root.
+On a fresh Ubuntu 24.04 system python3.12-venv may need installing. Package compatibility and model downloads have not yet been exercised in this environment. Keep generated weights, exports and reports inside ignored data/ or models/. Run model commands from data/ to avoid writing downloaded weights into the repo root.
 
 ## Data
 
