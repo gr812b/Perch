@@ -37,6 +37,41 @@ services:
         aliases:
           - ${APP_SLUG:?Set a unique APP_SLUG}-web
 
+  # Explicit experimental profile: never starts with ordinary compose up.
+  simulator:
+    image: bluenviron/mediamtx:latest
+    profiles: [test]
+    restart: "no"
+    environment:
+      MTX_RTSPTRANSPORTS: tcp
+    networks: [default]
+
+  analysis:
+    image: ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER}/${GHCR_REPO:?Set GHCR_REPO}-analysis:${IMAGE_TAG:-latest}
+    profiles: [test]
+    restart: "no"
+    init: true
+    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
+    cpus: "${PERCH_CPUS:-2.0}"
+    mem_limit: ${PERCH_MEMORY:-5g}
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PERCH_THREADS: ${PERCH_THREADS:-2}
+      PERCH_FPS: ${PERCH_FPS:-2}
+      PERCH_DEMO_SECONDS: ${PERCH_DEMO_SECONDS:-15}
+      PERCH_MODEL: ${PERCH_MODEL:-yolov8n.pt}
+      PERCH_SIM_URL: rtsp://simulator:8554/camera
+      OMP_NUM_THREADS: ${PERCH_THREADS:-2}
+      MKL_NUM_THREADS: ${PERCH_THREADS:-2}
+      OPENBLAS_NUM_THREADS: ${PERCH_THREADS:-2}
+    volumes:
+      - ./data:/data
+    depends_on:
+      - simulator
+    networks: [default]
+
 networks:
   web:
     external: true

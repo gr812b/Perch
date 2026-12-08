@@ -47,7 +47,20 @@ The Vite dev proxy forwards `/api/*` to FastAPI. The browser uses **same-origin 
 
 ## Actions: on demand only
 
-After these workflow changes are merged into the default branch, use GitHub Actions → CI (manual) → Run workflow, choose the branch and backend or full. Prefer local checks and batch changes. For a deployable release, manually run Build and publish matching containers on main; that runs full validation and the container smoke test, then publishes matched GHCR tags. No merge automatically publishes a new image. Model weights, datasets and performance benchmarks stay outside hosted CI.
+After these workflow changes are merged into the default branch, use GitHub Actions → CI (manual) → Run workflow, choose the branch and backend or full. Prefer local checks and batch changes. For a deployable release, manually run Build and publish matching containers on main; that runs full validation and the container smoke test, then publishes matched GHCR tags. Ordinary merges do not publish; a deliberate change to `.github/release-request` on main is an alternate explicit release trigger. Model weights, datasets and performance benchmarks stay outside hosted CI.
+
+## Containerized analysis experiment
+
+Copy docker-compose.yaml and .env.example (as .env) from the published release. Set IMAGE_TAG to that release's sha tag, set PERCH_UID and PERCH_GID to your host user IDs, and create data/ as your normal user. Do not start the web service or Caddy until authentication exists.
+
+```sh
+mkdir -p data
+docker compose --profile test pull analysis simulator
+docker compose --profile test run --rm analysis
+docker compose --profile test stop simulator
+```
+
+The first run downloads attributed demo clips and model weights, captures the simulated camera and runs YOLO, BioCLIP and BirdNET. Results and caches persist under data/. CPU/memory limits default to two cores and 5 GiB (first-run model initialization may need adjustment). No published host ports, no database, no model training and no automatic startup. The analysis image includes YOLO and OpenVINO, not RF-DETR; use the separate host experiment for that comparison. The demo uses an unpinned MediaMTX image; set a tested digest before a reproducible production deployment. The output is provisional and no model accuracy is implied.
 
 ## Deploy: only two files
 

@@ -3,6 +3,7 @@
 - [x] Template copied; Perch identity and project requirements.
 - [x] Bounded local/RTSP capture CLI and media metadata (implementation).
 - [x] Model/dataset research and CPU benchmark harness (actual ML runs pending).
+- [x] Add opt-in containerized CPU analysis and simulated camera profile; build/runtime verification tracked separately.
 - [ ] Validate baseline locally or in a deliberate manual CI run; exercise real FFmpeg tests.
 - [x] Implement bounded file/RTSP analysis CLI, clip-local tracking, optional BioCLIP and BirdNET adapters, review artifacts, and simulator recipe (actual model and RTSP runs pending).
 - [ ] Run small annotated detector experiments on existing footage; compare full-frame/tiled and CPU runtimes.

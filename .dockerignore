@@ -11,3 +11,7 @@
 **/*.egg-info
 frontend/.openapi.json
 frontend/src/api/generated
+
+data
+recordings
+models

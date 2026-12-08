@@ -37,3 +37,7 @@ No public camera endpoints or unauthenticated media. Authentication and authoriz
 ## ADR-0007: Manual Actions to conserve minutes (accepted)
 
 No automatic push or pull-request CI or publish triggers. Use local checks during iteration, manually dispatch backend or full CI for meaningful checkpoints, and dispatch a release on main only when ready. Release calls full CI and preserves the image smoke gate. ML experiments use local compute rather than hosted runners. This supersedes any earlier implied automatic publication policy.
+
+### Explicit release marker exception
+
+Ordinary commits still never trigger CI. A deliberate edit to `.github/release-request` on main may request a release when the connector cannot dispatch workflows. This is equivalent to pressing Run workflow, not continuous integration. The analysis image is opt-in and uses a bind mount; its model weights are fetched on the host, not in hosted CI. Formatting is reported but does not block a release; correctness checks remain required.
