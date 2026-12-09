@@ -160,7 +160,7 @@ def capture(url, output, wait=90):
         try:
             run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-rtsp_transport", "tcp",
                  "-i", url, "-t", "8", "-map", "0:v:0", "-map", "0:a:0",
-                 "-c", "copy", str(output)], timeout=25)
+                 "-c", "copy", "-copyinkf:a", str(output)], timeout=25)
             return validate_media(output, minimum=5)
         except (RuntimeError, subprocess.SubprocessError, ValueError) as e:
             last = e
