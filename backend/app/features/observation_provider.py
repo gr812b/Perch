@@ -22,6 +22,9 @@ def base_url(value):
 class Settings:
     def __init__(self):
         self.site = os.getenv("PERCH_SITE", "lab")
+        cutoff = os.getenv("PERCH_IMPORT_FROM", "")
+        self.import_from = utc(cutoff) if cutoff else None
+        self.replay_profile = os.getenv("PERCH_REPLAY_PROFILE", "") or None
         self.camera = os.getenv("PERCH_CAMERA", "backyard")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.camera):
             raise ValueError("Camera must be a configured camera name")
@@ -173,7 +176,11 @@ class Sync:
                 start = (watermark - self.settings.overlap if watermark is not None
                          else now - self.settings.lookback)
                 # Advance in bounded one-hour windows if the service was down.
+                if self.settings.import_from is not None:
+                    start = max(start, self.settings.import_from)
                 end = min(now - 5, start + 3600)
+            if self.settings.import_from is not None and start < self.settings.import_from:
+                raise ValueError("Sync range precedes configured source boundary")
             if end is None or not start < end or end-start > 86400:
                 raise ValueError("Sync range must be positive and at most 24 hours")
             count, frames, frame_errors = 0, 0, 0
@@ -187,7 +194,8 @@ class Sync:
                         continue
                     event = self.upstream.event(raw.get("frigate_event"))
                     capture = normalize(self.settings, raw, event)
-                    oid = self.store.ingest(capture, {"provider": raw, "frigate_event": event})
+                    oid = self.store.ingest(capture, {"provider": raw, "frigate_event": event,
+                                                      "declared_replay_profile": self.settings.replay_profile})
                     count += 1
                     if self.settings.preserve_frames and capture.has_frame and not capture.hidden and not self.store.frame(oid):
                         try:
