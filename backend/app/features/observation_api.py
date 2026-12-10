@@ -95,6 +95,7 @@ class Status(BaseModel):
     sync: dict
     preserve_frames: bool
     frame_budget_bytes: int
+    clip_budget_bytes: int
 
 
 def get_observation(request, oid):
@@ -163,7 +164,7 @@ def status(request: Request) -> Status:
     return Status(site=state.settings.site, camera=state.settings.camera,
                   provider_configured=state.settings.enabled, sync=state.sync.state(),
                   preserve_frames=state.settings.preserve_frames,
-                  frame_budget_bytes=state.settings.frame_budget)
+                  frame_budget_bytes=state.settings.frame_budget, clip_budget_bytes=state.settings.clip_budget)
 
 
 def check_interval(start, end, limit=86400):
@@ -259,13 +260,73 @@ def relay(request, path, allowed, allow_range=False):
                              media_type=mime, headers=headers, background=BackgroundTask(upstream.close))
 
 
+def event_clip_path(item):
+    if not item.event_id or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?-[A-Za-z0-9_-]{1,128}", item.event_id):
+        raise HTTPException(404, "No linked recorder event")
+    return "/api/events/" + quote(item.event_id, safe="") + "/clip.mp4"
+
+
+def byte_range(value, size):
+    if not value:
+        return 0, size, 200
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", value)
+    if not match or not any(match.groups()):
+        raise HTTPException(416, "Single valid byte range required", headers={"Content-Range": f"bytes */{size}"})
+    first, last = match.groups()
+    if not first:
+        start, end = max(0, size-int(last)), size
+    else:
+        start, end = int(first), min(size, int(last)+1) if last else size
+    if start >= end or start >= size:
+        raise HTTPException(416, "Unsatisfiable range", headers={"Content-Range": f"bytes */{size}"})
+    return start, end, 206
+
+
 @router.get("/journal/{oid}/clip", dependencies=[Depends(auth)], response_class=StreamingResponse)
 def clip(oid: int, request: Request):
     item = get_observation(request, oid)
-    if not item.event_id or not re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", item.event_id):
-        raise HTTPException(404, "No linked recorder event")
-    return relay(request, "/api/events/" + quote(item.event_id, safe="") + "/clip.mp4",
-                 {"video/mp4", "application/octet-stream"}, True)
+    store = request.app.state.store
+    cached = store.clip_info(oid)
+    if cached:
+        size = cached["bytes"]
+        start, end, code = byte_range(request.headers.get("range"), size)
+        headers = {"Content-Length": str(end-start), "Accept-Ranges": "bytes"}
+        if code == 206:
+            headers["Content-Range"] = f"bytes {start}-{end-1}/{size}"
+        return StreamingResponse(store.clip_chunks(oid, start, end-start), status_code=code,
+                                 media_type="video/mp4", headers=headers)
+    return relay(request, event_clip_path(item), {"video/mp4", "application/octet-stream"}, True)
+
+
+@router.post("/journal/{oid}/preserve-clip", dependencies=[Depends(mutation)])
+def preserve_clip(oid: int, request: Request) -> Observation:
+    item = get_observation(request, oid)
+    state = configured(request)
+    if item.preserved_clip:
+        return item
+    if item.end is None:
+        raise HTTPException(409, "Wait for the tracked event to finish before keeping its clip")
+    cap = min(64 * 1024**2, state.settings.clip_budget)
+    try:
+        with state.upstream.media(event_clip_path(item)) as source:
+            source.raise_for_status()
+            if source.headers.get("content-type", "").split(";")[0] not in ("video/mp4", "application/octet-stream"):
+                raise ValueError("Unexpected clip format")
+            data = bytearray()
+            for chunk in source.iter_bytes():
+                data.extend(chunk)
+                if len(data) > cap:
+                    raise HTTPException(413, "Clip exceeds the per-item storage limit")
+            if len(data) < 12 or data[4:8] != b"ftyp":
+                raise ValueError("Source was not an MP4 clip")
+        state.store.preserve_clip(oid, bytes(data), state.settings.clip_budget)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(404 if exc.response.status_code == 404 else 502, "Recorder clip unavailable") from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Recorder clip unavailable") from exc
+    except ValueError as exc:
+        raise HTTPException(507 if "budget" in str(exc) else 502, str(exc)) from exc
+    return get_observation(request, oid)
 
 
 @router.get("/recording", dependencies=[Depends(auth)], response_class=StreamingResponse)
