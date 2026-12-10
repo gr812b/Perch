@@ -10,6 +10,24 @@ from pathlib import Path
 from pydantic import BaseModel
 
 
+class Capture(BaseModel):
+    site: str
+    provider: str
+    source_id: str
+    camera: str
+    event_id: str | None = None
+    observed_at: float
+    start: float | None = None
+    end: float | None = None
+    provider_species: str | None = None
+    species_score: float | None = None
+    detection_score: float | None = None
+    model: str | None = None
+    has_frame: bool = False
+    has_clip: bool = False
+    hidden: bool = False
+
+
 class Observation(BaseModel):
     id: int
     site: str
@@ -30,6 +48,7 @@ class Observation(BaseModel):
     note: str
     has_frame: bool
     has_clip: bool
+    preserved_frame: bool = False
 
 
 def canonical(value):
@@ -76,6 +95,11 @@ class Store:
                     id INTEGER PRIMARY KEY, observation_id INTEGER NOT NULL REFERENCES observations(id),
                     created_at REAL NOT NULL, payload TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS frames (
+                    observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
+                    requested_at REAL NOT NULL, captured_at REAL NOT NULL,
+                    digest TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sessions (
                     digest TEXT PRIMARY KEY, expires REAL NOT NULL, auth_version TEXT NOT NULL
@@ -105,28 +129,15 @@ class Store:
             db.execute("INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                        (key, canonical(value)))
 
-    def ingest(self, site, raw, event):
-        # Source IDs are stable within one configured site/provider database.
-        # No inferred duration or identity when upstream timing is unavailable.
-        camera = raw.get("camera_name")
-        if not camera or raw.get("id") is None:
-            raise ValueError("Missing provider camera or ID")
-        at = utc(raw["detection_time"])
-        event_id = raw.get("frigate_event")
-        if event and (event.get("camera") != camera or event.get("id") != event_id):
-            raise ValueError("Frigate event does not match provider observation")
-        name = raw.get("common_name") or raw.get("display_name")
-        if not name or name.casefold().startswith("unknown"):
-            name = None
-        start, end = (event.get("start_time"), event.get("end_time")) if event else (None, None)
-        if start is not None and end is not None and end < start:
-            raise ValueError("Invalid Frigate event interval")
-        payload = canonical({"provider": raw, "frigate_event": event})
+    def ingest(self, capture: Capture, evidence):
+        if capture.start is not None and capture.end is not None and capture.end < capture.start:
+            raise ValueError("Invalid event interval")
+        payload = canonical(evidence)
         digest = hashlib.sha256(payload.encode()).hexdigest()
-        fields = (site, "yawamf", str(raw["id"]), camera, event_id, at, start, end,
-                  name, raw.get("score"), raw.get("frigate_score"), raw.get("model_id"),
-                  bool(event_id and raw.get("has_snapshot")), bool(event_id and raw.get("has_clip")),
-                  bool(raw.get("is_hidden")))
+        fields = (capture.site, capture.provider, capture.source_id, capture.camera, capture.event_id,
+                  capture.observed_at, capture.start, capture.end, capture.provider_species,
+                  capture.species_score, capture.detection_score, capture.model, capture.has_frame,
+                  capture.has_clip, capture.hidden)
         with self.connect() as db:
             db.execute("""
               INSERT INTO observations(site,provider,source_id,camera,event_id,observed_at,start,end,
@@ -155,21 +166,26 @@ class Store:
     def list(self, site, limit=50, before=None, species=None, favorite=False):
         where, values = ["site=?", "hidden=0"], [site]
         if before is not None:
-            where.append("id < ?")
-            values.append(before)
+            with self.connect() as db:
+                cursor = db.execute("SELECT observed_at,id FROM observations WHERE site=? AND id=?",
+                                    (site, before)).fetchone()
+            if cursor is None:
+                raise ValueError("Invalid pagination cursor")
+            where.append("(observed_at < ? OR (observed_at = ? AND id < ?))")
+            values.extend((cursor["observed_at"], cursor["observed_at"], cursor["id"]))
         if species is not None:
             where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END)=?")
             values.append(species)
         if favorite:
             where.append("favorite=1")
         with self.connect() as db:
-            rows = db.execute("SELECT * FROM observations WHERE " + " AND ".join(where)
-                              + " ORDER BY id DESC LIMIT ?", (*values, limit)).fetchall()
+            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame FROM observations WHERE " + " AND ".join(where)
+                              + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
             return [self.observation(row) for row in rows]
 
     def get(self, site, oid):
         with self.connect() as db:
-            row = db.execute("SELECT * FROM observations WHERE site=? AND id=? AND hidden=0",
+            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
             return self.observation(row) if row else None
 
@@ -191,7 +207,7 @@ class Store:
                            + " WHERE id=?", (*updates.values(), oid))
                 db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
                            (oid, time.time(), canonical(changes)))
-            return self.observation(db.execute("SELECT * FROM observations WHERE id=?", (oid,)).fetchone())
+            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame FROM observations WHERE id=?", (oid,)).fetchone())
 
     def stats(self, site):
         with self.connect() as db:
@@ -213,15 +229,32 @@ class Store:
             return {"revisions": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows],
                     "annotations": [{**dict(r), "payload": json.loads(r["payload"])} for r in edits]}
 
+    def frame(self, oid):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM frames WHERE observation_id=?", (oid,)).fetchone()
+            return dict(row) if row else None
+
+    def preserve(self, oid, requested_at, media_type, data, budget):
+        digest = hashlib.sha256(data).hexdigest()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM frames WHERE observation_id=?", (oid,)).fetchone():
+                return
+            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+            if used + len(data) > budget:
+                raise ValueError("Frame preservation budget reached")
+            db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",
+                       (oid, requested_at, time.time(), digest, media_type, data))
+
     def session(self, token, auth_version, expires=None):
         key = hashlib.sha256(token.encode()).hexdigest()
         with self.connect() as db:
-            db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
             if expires is not None:
+                db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
                 db.execute("INSERT INTO sessions VALUES (?,?,?)", (key, expires, auth_version))
                 return True
-            return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND auth_version=?",
-                                   (key, auth_version)).fetchone())
+            return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND auth_version=? AND expires>?",
+                                   (key, auth_version, time.time())).fetchone())
 
     def revoke(self, token):
         with self.connect() as db:
