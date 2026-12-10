@@ -3,7 +3,7 @@ import hashlib
 import json
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -272,7 +272,7 @@ class Store:
                        (hashlib.sha256(token.encode()).hexdigest(),))
 
     def backup(self, target):
-        with self.connect() as src, sqlite3.connect(target) as dest:
+        with self.connect() as src, closing(sqlite3.connect(target)) as dest:
             src.backup(dest)
 
 
