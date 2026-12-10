@@ -1,2 +1,39 @@
 html, body, #root { min-height: 100%; }
 body { margin: 0; }
+
+:root { color-scheme: light dark; --paper: #f9f7f0; --ink: #25362c; --line: #d5dcd0; --accent: #3c674e; --panel: #fffdf7; }
+@media (prefers-color-scheme: dark) {
+  :root { --paper: #15221d; --ink: #e0ebdd; --line: #405649; --accent: #9dc5a5; --panel: #21322a; }
+}
+body { background: var(--paper); color: var(--ink); }
+.perch-shell { max-width: 1080px; margin: auto; padding: 24px 20px 80px; }
+.login-shell { max-width: 420px; padding-top: 14vh; }
+.perch-header, .section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.perch-shell h1, .perch-shell h2, .perch-shell h3 { font-family: Georgia, serif; line-height: 1.15; margin: .3em 0 .5em; }
+.perch-shell h1 { font-size: clamp(2.6rem, 7vw, 4rem); letter-spacing: -.06em; }
+.perch-shell h2 { font-size: 1.75rem; }
+.eyebrow { text-transform: uppercase; letter-spacing: .1em; font-size: .72rem; color: var(--accent); font-weight: 600; }
+.perch-shell button { border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); padding: .65rem .85rem; cursor: pointer; font: inherit; }
+.perch-shell button:hover, .perch-shell button.active { border-color: var(--accent); color: var(--accent); }
+.perch-shell button:disabled { cursor: default; opacity: .6; }
+.perch-shell nav { display: flex; gap: 8px; margin: 24px 0; overflow-x: auto; border-bottom: 1px solid var(--line); padding-bottom: 12px; }
+.perch-shell nav button.active { font-weight: 700; box-shadow: inset 0 -2px var(--accent); }
+.perch-shell section { margin-bottom: 24px; }
+.summary-grid, .journal-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,230px),1fr)); gap: 14px; }
+.summary-grid article { padding: 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; display: grid; gap: 7px; }
+.summary-grid strong { font-size: 1.55rem; }
+.perch-shell .observation-card { overflow: hidden; text-align: left; padding: 0; }
+.observation-card > div:not(.frame-placeholder) { padding: 12px; }
+.bird-frame, .live-frame, .detail video { display: block; width: 100%; background: var(--panel); aspect-ratio: 16/9; object-fit: contain; }
+.frame-placeholder { aspect-ratio: 16/9; display: grid; place-items: center; text-align: center; padding: 12px; background: var(--paper); font-size: .85rem; }
+.detail { border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 20px; }
+.detail .bird-frame { max-height: 520px; }
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 12px 0; }
+.perch-shell label:not(.check) { display: grid; gap: 5px; margin: 10px 0; }
+.perch-shell input:not([type=checkbox]), .perch-shell textarea, .perch-shell select { background: var(--panel); border: 1px solid var(--line); color: var(--ink); padding: .65rem; border-radius: 8px; font: inherit; width: 100%; }
+.perch-shell textarea { min-height: 80px; }
+.muted, .perch-shell small { opacity: .8; }
+.error { color: #b64232; }
+.species-list { display: grid; gap: 8px; }
+.species-list button { display: flex; justify-content: space-between; }
+@media (max-width: 480px) { .perch-shell { padding: 16px 12px 60px; } .detail { padding: 12px; } }
