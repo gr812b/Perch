@@ -115,10 +115,15 @@ def configured(request):
 @router.get("/journal", dependencies=[Depends(auth)])
 def journal(request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 30,
             before: int | None = None, species: str | None = None,
-            favorite: bool = False) -> JournalPage:
+            favorite: bool = False, unknown: bool = False,
+            start: float | None = None, end: float | None = None) -> JournalPage:
     state = request.app.state
+    if species and unknown:
+        raise HTTPException(400, "Choose species or unknown, not both")
+    if any(t is not None and (not math.isfinite(t) or t < 0) for t in (start, end)) or (start is not None and end is not None and end <= start):
+        raise HTTPException(400, "Invalid journal date range")
     try:
-        rows = state.store.list(state.settings.site, limit+1, before, species, favorite)
+        rows = state.store.list(state.settings.site, limit+1, before, species, favorite, unknown, start, end)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return JournalPage(items=rows[:limit], next_before=rows[limit-1].id if len(rows)>limit else None)
