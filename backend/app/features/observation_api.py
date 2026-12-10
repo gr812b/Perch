@@ -1,0 +1,277 @@
+"""Authenticated observation API. Only known camera/record identifiers reach media upstreams."""
+import math
+import re
+from typing import Annotated
+from urllib.parse import quote
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field, model_validator
+from starlette.background import BackgroundTask
+
+from app.features.observation_provider import coverage
+from app.features.observation_store import Observation
+
+router = APIRouter(prefix="/api", tags=["observatory"])
+
+
+def auth(request: Request):
+    request.app.state.auth.require(request)
+
+
+def mutation(request: Request):
+    request.app.state.auth.require(request)
+    request.app.state.auth.csrf(request)
+
+
+class Login(BaseModel):
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class Session(BaseModel):
+    authenticated: bool
+    configured: bool
+
+
+@router.get("/session")
+def session(request: Request) -> Session:
+    a = request.app.state.auth
+    return Session(authenticated=a.logged_in(request), configured=bool(a.encoded))
+
+
+@router.post("/session")
+def login(body: Login, request: Request, response: Response) -> Session:
+    request.app.state.auth.login(request, response, body.password)
+    return Session(authenticated=True, configured=True)
+
+
+@router.delete("/session")
+def logout(request: Request, response: Response) -> Session:
+    request.app.state.auth.logout(request, response)
+    return Session(authenticated=False, configured=bool(request.app.state.auth.encoded))
+
+
+class JournalPage(BaseModel):
+    items: list[Observation]
+    next_before: int | None
+
+
+class Edit(BaseModel):
+    species: str | None = Field(default=None, max_length=160)
+    reset_species: bool = False
+    favorite: bool | None = None
+    note: str | None = Field(default=None, max_length=4000)
+
+    @model_validator(mode="after")
+    def validate_edit(self):
+        if self.reset_species and "species" in self.model_fields_set:
+            raise ValueError("Choose correction or reset, not both")
+        if self.species is not None and not self.species.strip():
+            raise ValueError("Use null for unknown")
+        if "favorite" in self.model_fields_set and self.favorite is None:
+            raise ValueError("Favorite cannot be null")
+        if "note" in self.model_fields_set and self.note is None:
+            raise ValueError("Note cannot be null")
+        return self
+
+
+class Count(BaseModel):
+    species: str | None
+    captures: int
+
+
+class Coverage(BaseModel):
+    start: float
+    end: float
+    recorded_seconds: float
+    gaps: list[list[float]]
+
+
+class Status(BaseModel):
+    site: str
+    camera: str
+    provider_configured: bool
+    sync: dict
+    preserve_frames: bool
+    frame_budget_bytes: int
+
+
+def get_observation(request, oid):
+    state = request.app.state
+    item = state.store.get(state.settings.site, oid)
+    if item is None:
+        raise HTTPException(404, "Observation not found")
+    return item
+
+
+def configured(request):
+    state = request.app.state
+    if not state.settings.frigate:
+        raise HTTPException(503, "Recorder is not configured")
+    return state
+
+
+@router.get("/journal", dependencies=[Depends(auth)])
+def journal(request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 30,
+            before: int | None = None, species: str | None = None,
+            favorite: bool = False) -> JournalPage:
+    state = request.app.state
+    try:
+        rows = state.store.list(state.settings.site, limit+1, before, species, favorite)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return JournalPage(items=rows[:limit], next_before=rows[limit-1].id if len(rows)>limit else None)
+
+
+@router.get("/journal/{oid}", dependencies=[Depends(auth)])
+def detail(oid: int, request: Request) -> Observation:
+    return get_observation(request, oid)
+
+
+@router.patch("/journal/{oid}", dependencies=[Depends(mutation)])
+def edit(oid: int, body: Edit, request: Request) -> Observation:
+    state = request.app.state
+    changes = body.model_dump(exclude_unset=True)
+    if isinstance(changes.get("species"), str):
+        changes["species"] = changes["species"].strip()
+    result = state.store.edit(state.settings.site, oid, changes)
+    if result is None:
+        raise HTTPException(404, "Observation not found")
+    return result
+
+
+@router.get("/journal/{oid}/evidence", dependencies=[Depends(auth)])
+def evidence(oid: int, request: Request) -> dict:
+    get_observation(request, oid)
+    return request.app.state.store.evidence(request.app.state.settings.site, oid)
+
+
+@router.get("/counts", dependencies=[Depends(auth)])
+def counts(request: Request) -> list[Count]:
+    return request.app.state.store.stats(request.app.state.settings.site)
+
+
+@router.get("/status", dependencies=[Depends(auth)])
+def status(request: Request) -> Status:
+    state = request.app.state
+    return Status(site=state.settings.site, camera=state.settings.camera,
+                  provider_configured=state.settings.enabled, sync=state.sync.state(),
+                  preserve_frames=state.settings.preserve_frames,
+                  frame_budget_bytes=state.settings.frame_budget)
+
+
+def check_interval(start, end, limit=86400):
+    if not all(math.isfinite(t) for t in (start, end)) or start < 0 or not start < end or end-start > limit:
+        raise HTTPException(400, "Invalid time interval")
+
+
+@router.get("/coverage", dependencies=[Depends(auth)])
+def get_coverage(request: Request, start: float, end: float) -> Coverage:
+    check_interval(start, end)
+    state = configured(request)
+    try:
+        return Coverage.model_validate(coverage(state.upstream.recording_intervals(start, end), start, end))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "Recording coverage unavailable") from exc
+
+
+class Backfill(BaseModel):
+    start: float
+    end: float
+
+
+@router.post("/sync", dependencies=[Depends(mutation)])
+def sync(body: Backfill, request: Request) -> dict:
+    check_interval(body.start, body.end, 3600)
+    state = request.app.state
+    if not state.settings.enabled:
+        raise HTTPException(503, "Provider is not configured")
+    try:
+        return state.sync.run(body.start, body.end)
+    except Exception as exc:
+        raise HTTPException(502, "Provider sync failed; see status") from exc
+
+
+def frame_data(request, item):
+    state = configured(request)
+    if item.camera != state.settings.camera:
+        raise HTTPException(404, "Camera unavailable")
+    try:
+        return state.upstream.frame(item.camera, item.observed_at)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:
+            raise HTTPException(404, "Original recording frame unavailable or expired") from exc
+        raise HTTPException(502, "Recorder frame request failed") from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Recorder frame request failed") from exc
+
+
+@router.get("/journal/{oid}/frame", dependencies=[Depends(auth)], response_class=Response)
+def frame(oid: int, request: Request):
+    item = get_observation(request, oid)
+    cached = request.app.state.store.frame(oid)
+    if cached:
+        return Response(cached["data"], media_type=cached["media_type"],
+                        headers={"X-Perch-Frame-Source": "preserved-recording"})
+    mime, data = frame_data(request, item)
+    return Response(data, media_type=mime, headers={"X-Perch-Frame-Source": "recording"})
+
+
+@router.post("/journal/{oid}/preserve-frame", dependencies=[Depends(mutation)])
+def preserve_frame(oid: int, request: Request) -> Observation:
+    item = get_observation(request, oid)
+    state = request.app.state
+    if not item.preserved_frame:
+        mime, data = frame_data(request, item)
+        try:
+            state.store.preserve(oid, item.observed_at, mime, data, state.settings.frame_budget)
+        except ValueError as exc:
+            raise HTTPException(507, str(exc)) from exc
+    return get_observation(request, oid)
+
+
+def relay(request, path, allowed, allow_range=False):
+    state = configured(request)
+    range_header = request.headers.get("range") if allow_range else None
+    if range_header and not re.fullmatch(r"bytes=(?:\d+-\d*|-\d+)", range_header):
+        raise HTTPException(416, "Single byte range required")
+    try:
+        upstream = state.upstream.media(path, range_header)
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Recorder unreachable") from exc
+    if upstream.status_code not in (200, 206):
+        code = upstream.status_code
+        upstream.close()
+        raise HTTPException(code if code in (404, 416) else 502, "Recording unavailable")
+    mime = upstream.headers.get("content-type", "").split(";")[0]
+    if mime not in allowed:
+        upstream.close()
+        raise HTTPException(502, "Unexpected recorder media type")
+    headers = {k: upstream.headers[k] for k in ("content-length", "content-range", "accept-ranges")
+               if k in upstream.headers}
+    return StreamingResponse(upstream.iter_raw(), status_code=upstream.status_code,
+                             media_type=mime, headers=headers, background=BackgroundTask(upstream.close))
+
+
+@router.get("/journal/{oid}/clip", dependencies=[Depends(auth)], response_class=StreamingResponse)
+def clip(oid: int, request: Request):
+    item = get_observation(request, oid)
+    if not item.event_id or not re.fullmatch(r"[A-Za-z0-9_.-]{1,255}", item.event_id):
+        raise HTTPException(404, "No linked recorder event")
+    return relay(request, "/api/events/" + quote(item.event_id, safe="") + "/clip.mp4",
+                 {"video/mp4", "application/octet-stream"}, True)
+
+
+@router.get("/recording", dependencies=[Depends(auth)], response_class=StreamingResponse)
+def recording(request: Request, start: float, end: float):
+    check_interval(start, end, 600)
+    camera = quote(request.app.state.settings.camera, safe="")
+    return relay(request, f"/api/{camera}/start/{start:.6f}/end/{end:.6f}/clip.mp4",
+                 {"video/mp4", "application/octet-stream"}, True)
+
+
+@router.get("/preview", dependencies=[Depends(auth)], response_class=StreamingResponse)
+def preview(request: Request):
+    camera = quote(request.app.state.settings.camera, safe="")
+    return relay(request, f"/api/{camera}/latest.jpg", {"image/jpeg"})
