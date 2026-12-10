@@ -174,6 +174,19 @@ export function Observatory() {
     finally { setBusy(false); }
   }
 
+  async function preserveClip() {
+    if (!selected) return;
+    setBusy(true); setError('');
+    try {
+      const result = await api.POST('/api/journal/{oid}/preserve-clip', {
+        params: { path: { oid: selected.id } }, headers: mutation,
+      });
+      if (!result.data) throw new Error();
+      select(result.data); await refresh();
+    } catch { setError('Could not keep clip: wait for the event to finish, check recording availability or storage budget.'); }
+    finally { setBusy(false); }
+  }
+
   if (session !== 'signed-in') return <main className="perch-shell login-shell">
     <span className="eyebrow">Your backyard observatory</span>
     <h1>Perch</h1>
@@ -244,19 +257,20 @@ export function Observatory() {
       <p>Provider: {selected.provider_species ?? 'Unknown'} · model {selected.model ?? 'unreported'}<br/>
       Species score: {selected.species_score == null ? 'unreported' : Math.round(selected.species_score * 100) + '%'} ·
       detection score: {selected.detection_score == null ? 'unreported' : Math.round(selected.detection_score * 100) + '%'}</p>
-      {selected.has_clip && <><video key={selected.id} controls preload="none" src={'/api/journal/' + selected.id + '/clip'}
+      {(selected.has_clip || selected.preserved_clip) && <><video key={selected.id} controls preload="none" src={'/api/journal/' + selected.id + '/clip'}
         onError={() => setClipError(true)} />{clipError && <p role="alert">Clip unavailable or expired.</p>}</>}
       <div className="filters"><button disabled={busy} onClick={() => void save({ favorite: !selected.favorite })}>
         {selected.favorite ? 'Remove favorite' : 'Favorite'}</button>
         <button disabled={busy || selected.preserved_frame} onClick={() => void preserve()}>
-          {selected.preserved_frame ? 'Full frame preserved' : 'Preserve full frame'}</button></div>
+          {selected.preserved_frame ? 'Full frame preserved' : 'Preserve full frame'}</button>
+        <button disabled={busy || selected.preserved_clip || selected.end == null || !selected.has_clip} onClick={() => void preserveClip()}>{selected.preserved_clip ? 'Clip preserved' : 'Keep video clip'}</button></div>
       <label>Correct species (leave blank for unknown)<input value={correction}
         onChange={e => setCorrection(e.target.value)} maxLength={160} /></label>
       <div className="filters"><button disabled={busy} onClick={() => void save({ species: correction.trim() || null })}>Save correction</button>
         {selected.corrected && <button disabled={busy} onClick={() => void save({ reset_species: true })}>Use provider result</button>}</div>
       <label>Notes<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} /></label>
       <button disabled={busy} onClick={() => void save({ note })}>Save note</button>
-      <p className="muted">Favorites and notes persist independently of recording retention. A favorite does not preserve its clip.</p>
+      <p className="muted">Favorites and notes persist independently of recording retention. Use Keep video clip to protect a clip from recorder expiry.</p>
     </section>}
   </main>;
 }
