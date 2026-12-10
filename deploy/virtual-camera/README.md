@@ -1,0 +1,71 @@
+# Perch virtual camera
+
+A standalone test component: MediaMTX serves RTSP, FFmpeg publishes a selected cached recording at real-time speed indefinitely. No custom image build, no model inference, no Caddy/public ports. Frigate and YA-WAMF are ordinary camera consumers. This is a replay emulator, not a full ONVIF/PTZ or sensor emulator.
+
+## Install and migrate the running lab
+
+First confirm the existing network and data locations (commands assume the standard Perch layout):
+```sh
+docker network inspect perch-frigate_default --format '{{.Name}}'
+mkdir -p ~/docker/compose/virtual-camera
+cd ~/docker/compose/virtual-camera
+# Copy docker-compose.yaml, camera.py and .env.example from deploy/virtual-camera in the repository.
+test -e .env || cp .env.example .env
+# Edit PERCH_UID and PERCH_GID to match id -u / id -g, and paths if customized.
+docker compose config --quiet
+docker compose pull
+docker compose run --rm prepare list
+docker compose run --rm prepare verify current
+```
+The existing current fixture is reused, not copied. Only after the checks pass, stop the old publisher and simulator (not Frigate/MQTT); do not run both publishers or both DNS aliases concurrently.
+```sh
+(cd ../frigate && docker compose --profile replay stop publisher simulator)
+docker compose up -d
+docker compose logs --tail=50 publisher simulator
+(cd ../frigate && docker compose --profile tools run --rm --no-deps tools verify)
+```
+The RTSP URL remains rtsp://simulator:8554/camera for Frigate and its lab verifier. New consumers can use rtsp://virtual-camera:8554/camera on the private network. Avoid starting the old replay profile while this component is active. Rollback: run docker compose down here (no volumes are deleted), then in ../frigate run docker compose --profile replay up -d simulator publisher. Keep all old archives.
+
+## Sources and profiles
+
+Download the desired subset from the official repositories, check the source's reuse terms, extract the chosen media and annotations under ~/docker/data/perch/datasets/<dataset>/ using the publisher's UID/GID. No dataset downloads occur automatically, on startup or in CI. Video and original annotations remain outside Git; preparation works offline.
+ 
+| Dataset | Acquisition | Notes |
+|---|---|---|
+| current | Existing lab fixture | Two short clips and synthetic gaps; smoke tests only |
+| Cornell | https://doi.org/10.7298/f18v-s618 and https://doi.org/10.7298/fxqt-zw38 | CC BY 4.0 video; select Battling Birds archive. Short clips, explicit order; do not assume adjacent filenames are contiguous. Keep the biological data and README. |
+| CHIRP | https://doi.org/10.17617/3.GVO4LG and https://github.com/alexhang212/CHIRP_Dataset | Select actual application benchmark videos and corresponding ground truth; don't confuse inference outputs or re-ID snippets with ground truth. Archive contents and license not yet independently verified. |
+| Kagu | https://doi.org/10.5061/dryad.kh18932bb | 20.24 GB zip, continuous nest monitoring; select a continuous interval containing relevant events, preserve temporal and spatial annotations. Confirm source terms. |
+| local | Any authorized local video | Prefer unedited camera recordings, with audio if available. |
+
+Import a profile once, using the actual extracted filenames (examples only, not upstream filenames):
+```sh
+docker compose run --rm prepare import cornell --dataset cornell \
+  --video datasets/cornell/clip01.mp4 datasets/cornell/clip02.mp4 \
+  --annotation datasets/cornell/labels.csv --license 'CC BY 4.0' \
+  --notes 'Ordered clips; continuity unverified' --allow-silence
+docker compose run --rm prepare import chirp --dataset chirp \
+  --video datasets/chirp/session.mp4 --annotation datasets/chirp/labels.csv \
+  --license 'REPLACE with verified source terms' --allow-silence
+docker compose run --rm prepare import kagu --dataset kagu \
+  --video datasets/kagu/session.mp4 --annotation datasets/kagu/labels.csv \
+  --license 'REPLACE with verified source terms' --start 0 --duration 3600 --allow-silence
+```
+Replace all example paths and placeholder reuse terms before running. For any single recording use --start/--duration (seconds) to select an interval. Multiple input files play in explicit command order, without invented intermediate footage. Use --width 1920 --height 1080 or 3840/2160 when needed; defaults match the current 720p/25fps lab. Preparation transcodes once to H264/AAC (including explicit synthetic silence if allowed); streaming uses cheap packet copy. Large sources require enough temporary and final disk space. No audio means acoustic benchmarks are invalid; source audio may be padded to align with video. Verify source audio separately for acoustic tests.
+
+```sh
+docker compose run --rm prepare list
+docker compose run --rm prepare verify kagu
+# Edit CAMERA_PROFILE=kagu in .env, then:
+docker compose up -d --no-deps --force-recreate publisher
+docker compose logs --tail=50 publisher
+```
+Switching restarts playback from the beginning and produces a short outage, like a reconnecting camera. Old profiles remain intact. Use a separate Frigate test camera/database or record the switch time and exclude transition intervals from comparisons. Real installation must not share the synthetic journal/archive.
+
+## Provenance and research boundaries
+
+Each prepared profile lives in data/perch/replay/<name> with immutable loop.mp4 and manifest.json. Manifest records input hashes, original dimensions/frame rate/time base, source intervals, replay intervals, dataset DOI, license, audio status, annotation paths/hashes and final checksum. Source annotations are preserved, NOT automatically converted to normalized ground truth. Frame indices/boxes may require timestamp and scale/pad mapping; clip joins and loop boundaries are synthetic. Repeated cycles are not independent observations. Exact wall-clock alignment, automatic dataset-specific annotation ingestion, uninterrupted source sequence reconstruction for Cornell, and benchmark scoring are future work. Do not score visits from a concatenated set as if all gaps were observed. Profile selection affects the stream only, not old YA-WAMF records.
+
+## Acceptance check
+
+Run list and verify; confirm publisher logs show selected profile, Frigate live view changes, existing lab verifier retrieves actual decodable historical audio/video, and new YA-WAMF records are produced. Switch back to current and verify recovery. Record resource usage; no hosted CI or new images required. Actual container execution and dataset imports must be verified on the server.
