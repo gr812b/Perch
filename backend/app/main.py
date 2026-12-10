@@ -1,10 +1,12 @@
 """FastAPI composition and one bounded provider worker."""
+import asyncio
 import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 
 from app.features.health import router as health_router
+from app.features.live import router as live_router
 from app.features.observation_api import router as observation_router
 from app.features.observation_provider import Settings, Sync, Upstream
 from app.features.observation_store import Store
@@ -20,6 +22,7 @@ async def lifespan(app):
     app.state.store = store
     app.state.upstream = upstream
     app.state.auth = Auth(store, settings)
+    app.state.live_slots = asyncio.Semaphore(4)
     app.state.sync = Sync(store, settings, upstream)
     app.state.sync.start_worker()
     try:
@@ -42,3 +45,4 @@ async def private_cache(request: Request, call_next):
 
 app.include_router(health_router)
 app.include_router(observation_router)
+app.include_router(live_router)
