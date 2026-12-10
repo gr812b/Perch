@@ -61,3 +61,7 @@ Object detectors supply noisy frame observations, not visits. Evaluate visit rec
 ## ADR-0012: Continuous research archive and replay (accepted direction; purchase pending)
 
 Maintain deterministic licensed replay with expected events and disconnect cases. With owner's permission, retain a rolling continuous archive initially (60–90 days proposed), including empty and missed-visit footage, plus protected evaluation clips and long-lived metadata. Size disk from measured bitrate, network and retention; 8–12 TB is a candidate, no purchase decision. Record once; no inference-dependent deletion during the research period. Preserve randomized ground-truth samples, not only detections. See OPERATIONS.md.
+
+## ADR: Evidence-first observation core (implemented, pending acceptance)
+
+Use Frigate as the single continuous archive; YA-WAMF as a read-only replaceable provider; SQLite as the single-node Perch state database, with provider revisions distinct from owner annotations, explicit protected media budgets, site/source boundaries and no implicit visit/individual inference. Use server-side revocable owner sessions and a fixed-source live/media relay, not arbitrary upstream proxy paths. See [observation core](OBSERVATION_CORE.md) for tradeoffs and required validation. This deliberately activates the persistence exception in ADR-0003; no separate DB/broker is needed yet.
