@@ -163,7 +163,7 @@ class Store:
         value["species"] = value["corrected_species"] if value["corrected"] else value["provider_species"]
         return Observation.model_validate(value)
 
-    def list(self, site, limit=50, before=None, species=None, favorite=False):
+    def list(self, site, limit=50, before=None, species=None, favorite=False, unknown=False, start=None, end=None):
         where, values = ["site=?", "hidden=0"], [site]
         if before is not None:
             with self.connect() as db:
@@ -176,6 +176,14 @@ class Store:
         if species is not None:
             where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END)=?")
             values.append(species)
+        if unknown:
+            where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END) IS NULL")
+        if start is not None:
+            where.append("observed_at>=?")
+            values.append(start)
+        if end is not None:
+            where.append("observed_at<?")
+            values.append(end)
         if favorite:
             where.append("favorite=1")
         with self.connect() as db:
@@ -224,10 +232,12 @@ class Store:
         with self.connect() as db:
             rows = db.execute("SELECT captured_at,digest,payload FROM revisions WHERE observation_id=? ORDER BY captured_at",
                               (oid,)).fetchall()
+            frame = db.execute("SELECT requested_at,captured_at,digest,media_type,length(data) AS bytes FROM frames WHERE observation_id=?", (oid,)).fetchone()
             edits = db.execute("SELECT created_at,payload FROM annotations WHERE observation_id=? ORDER BY id",
                                (oid,)).fetchall()
             return {"revisions": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows],
-                    "annotations": [{**dict(r), "payload": json.loads(r["payload"])} for r in edits]}
+                    "annotations": [{**dict(r), "payload": json.loads(r["payload"])} for r in edits],
+                    "preserved_frame": dict(frame) if frame else None}
 
     def frame(self, oid):
         with self.connect() as db:
