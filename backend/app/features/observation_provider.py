@@ -1,5 +1,6 @@
 """Provider boundary: fixed upstreams, bounded polling, raw evidence, no DB coupling."""
 import os
+import re
 import threading
 import time
 from urllib.parse import quote, urlsplit
@@ -22,6 +23,8 @@ class Settings:
     def __init__(self):
         self.site = os.getenv("PERCH_SITE", "lab")
         self.camera = os.getenv("PERCH_CAMERA", "backyard")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.camera):
+            raise ValueError("Camera must be a configured camera name")
         self.yawamf = base_url(os.getenv("PERCH_YAWAMF_URL"))
         self.frigate = base_url(os.getenv("PERCH_FRIGATE_URL"))
         self.go2rtc = base_url(os.getenv("PERCH_GO2RTC_URL"))
@@ -40,7 +43,8 @@ class Upstream:
     def __init__(self, settings, client=None):
         self.settings = settings
         self.client = client or httpx.Client(timeout=httpx.Timeout(30, connect=5),
-                                             follow_redirects=False, trust_env=False)
+                                             follow_redirects=False, trust_env=False,
+                                             limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
 
     def events(self, start, end):
         offset = 0
@@ -71,6 +75,8 @@ class Upstream:
     def event(self, event_id):
         if not event_id:
             return None
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?-[A-Za-z0-9_-]{1,128}", event_id):
+            raise ValueError("Unexpected Frigate event identifier")
         response = self.client.get(self.settings.frigate + "/api/events/" + quote(event_id, safe=""))
         if response.status_code == 404:
             return None
@@ -101,7 +107,9 @@ class Upstream:
         return response.json()
 
     def media(self, path, range_header=None):
-        headers = {"Range": range_header} if range_header else {}
+        headers = {"Accept-Encoding": "identity"}
+        if range_header:
+            headers["Range"] = range_header
         request = self.client.build_request("GET", self.settings.frigate + path, headers=headers)
         return self.client.send(request, stream=True)
 
@@ -212,7 +220,9 @@ class Sync:
                 except Exception:
                     # Persisted status exposes failure; cursor stays put for retry.
                     pass
-                self.stop.wait(self.settings.interval)
+                watermark = self.store.get_state(self.key + ":watermark", 0)
+                delay = 2 if watermark and time.time()-watermark > 3600 else self.settings.interval
+                self.stop.wait(delay)
 
         self.thread = threading.Thread(target=loop, daemon=True, name="perch-provider-sync")
         self.thread.start()
