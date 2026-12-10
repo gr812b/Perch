@@ -148,12 +148,12 @@ export function Observatory() {
     setSelected(item); setCorrection(item.species ?? ''); setNote(item.note); setClipError(false);
   }
 
-  async function save(changes: Edit) {
+  async function save(changes: Partial<Edit>) {
     if (!selected) return;
     setBusy(true); setError('');
     try {
       const result = await api.PATCH('/api/journal/{oid}', {
-        params: { path: { oid: selected.id } }, body: changes, headers: mutation,
+        params: { path: { oid: selected.id } }, body: { reset_species: false, ...changes }, headers: mutation,
       });
       if (!result.data) throw new Error();
       select(result.data); await refresh();
