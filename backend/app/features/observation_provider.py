@@ -24,6 +24,7 @@ class Settings:
         self.camera = os.getenv("PERCH_CAMERA", "backyard")
         self.yawamf = base_url(os.getenv("PERCH_YAWAMF_URL"))
         self.frigate = base_url(os.getenv("PERCH_FRIGATE_URL"))
+        self.go2rtc = base_url(os.getenv("PERCH_GO2RTC_URL"))
         self.key = os.getenv("PERCH_YAWAMF_API_KEY", "")
         self.interval = max(15, int(os.getenv("PERCH_SYNC_SECONDS", "45")))
         self.lookback = max(60, int(os.getenv("PERCH_INITIAL_LOOKBACK_SECONDS", "86400")))
