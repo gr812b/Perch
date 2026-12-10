@@ -11,6 +11,7 @@ export default defineConfig(({ mode }) => {
         '/api': {
           target: env.DEV_API_URL || 'http://127.0.0.1:8000',
           changeOrigin: false,
+          ws: true,
         },
       },
     },
