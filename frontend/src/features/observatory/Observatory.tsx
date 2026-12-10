@@ -189,7 +189,7 @@ export function Observatory() {
   const currentState = typeof status?.sync?.state === 'string' ? status.sync.state : 'unknown';
   return <main className="perch-shell">
     <header className="perch-header"><div><span className="eyebrow">Your backyard observatory</span>
-      <h1>Perch</h1><small>{status?.site === 'lab' ? 'Private research replay · not live wildlife' : status?.site}</small></div>
+      <h1>Perch</h1><small>{status?.site.startsWith('lab') ? 'Private research replay · not live wildlife' : status?.site}</small></div>
       <button className="quiet" onClick={() => void logout()}>Sign out</button></header>
     <nav aria-label="Observatory sections">{(['Today', 'Live', 'Journal', 'Explore'] as const).map(t =>
       <button key={t} className={tab === t ? 'active' : ''} onClick={() => { setTab(t); setSelected(undefined); }}>{t}</button>)}</nav>
