@@ -9,7 +9,7 @@ First confirm the existing network and data locations (commands assume the stand
 docker network inspect perch-frigate_default --format '{{.Name}}'
 mkdir -p ~/docker/compose/virtual-camera
 cd ~/docker/compose/virtual-camera
-# Copy docker-compose.yaml, camera.py, camera.sh and .env.example from deploy/virtual-camera in the repository.
+# Copy docker-compose.yaml, camera.py, camera.sh, fetch_chirp.py and .env.example from deploy/virtual-camera in the repository.
 test -e .env || cp .env.example .env
 # Edit PERCH_UID and PERCH_GID to match id -u / id -g, and paths if customized.
 docker compose config --quiet
@@ -76,3 +76,16 @@ Each prepared profile lives in data/perch/replay/<name> with immutable loop.mp4 
 ## Acceptance check
 
 Run list and verify; confirm publisher logs show selected profile, Frigate live view changes, existing lab verifier retrieves actual decodable historical audio/video, and new YA-WAMF records are produced. Switch back to current and verify recovery. Record resource usage; no hosted CI or new images required. Actual container execution and dataset imports must be verified on the server.
+
+## Selective CHIRP acquisition
+
+Read https://edmond.mpg.de/api/access/datafile/345213 first. CHIRP is single-user, noncommercial research/education/art only; no third-party distribution or access without permission. Ensure the entire downstream lab (including YA-WAMF, clips, recordings, screenshots and any Caddy route) is private to the licensee before switching. Do not use CHIRP footage in a recipient-facing gift demonstration. Keep restricted media out of Git and shared backups.
+
+Run from the virtual-camera Compose directory with Python 3 on the host:
+
+```sh
+sh camera.sh fetch chirp --list --accept-license
+sh camera.sh fetch chirp --accept-license
+sh camera.sh switch chirp
+```
+The fetcher reads ZIP metadata using HTTP ranges, selects the smallest compressed session with both matching ground truth files by default, downloads only that session and its annotations, and prepares a complete 1080p/25fps replay. For a different session, use --session EXACT_NAME --profile chirp-other. It stores the license, original raw source, CRC metadata and annotations locally. Explicit synthetic silence is recorded if needed. The source annotations are not remapped or scored yet. No full-archive fallback. Network and actual archive layout must be verified on the server; Cornell and Kagu still use manual imports.
