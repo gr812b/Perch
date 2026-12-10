@@ -1,0 +1,44 @@
+# Private, standalone RTSP camera emulator. Reuses the already tested images.
+name: perch-virtual-camera
+services:
+  simulator:
+    image: bluenviron/mediamtx:1.22.1
+    restart: unless-stopped
+    environment:
+      MTX_RTSPTRANSPORTS: tcp
+    mem_limit: 128m
+    networks:
+      camera:
+        aliases: [virtual-camera, simulator]
+  publisher:
+    image: ghcr.io/gr812b/perch-analysis:sha-eca59a3b1aaa28e246b3953bd25b85bd07306181
+    restart: unless-stopped
+    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
+    init: true
+    cpus: "1"
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["python", "/camera.py"]
+    command: ["publish", "${CAMERA_PROFILE:-current}"]
+    depends_on: [simulator]
+    volumes:
+      - "${PERCH_DATA_DIR:-../../data/perch}:/data:ro"
+      - "./camera.py:/camera.py:ro"
+    networks: [camera]
+  prepare:
+    image: ghcr.io/gr812b/perch-analysis:sha-eca59a3b1aaa28e246b3953bd25b85bd07306181
+    profiles: [tools]
+    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
+    init: true
+    cpus: "2"
+    mem_limit: 2g
+    network_mode: none
+    security_opt: [no-new-privileges:true]
+    entrypoint: ["python", "/camera.py"]
+    volumes:
+      - "${PERCH_DATA_DIR:-../../data/perch}:/data"
+      - "./camera.py:/camera.py:ro"
+networks:
+  camera:
+    external: true
+    name: ${CAMERA_NETWORK:-perch-frigate_default}

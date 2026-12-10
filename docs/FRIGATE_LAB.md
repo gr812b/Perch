@@ -19,8 +19,8 @@ if [ ! -e .env ]; then
     printf '\nPERCH_UID=%s\nPERCH_GID=%s\nFRIGATE_MQTT_PASSWORD=%s\n' "$(id -u)" "$(id -g)" "$(openssl rand -hex 24)" >> .env)
 fi
 chmod 600 .env
-docker compose --profile replay --profile tools config --quiet
-docker compose --profile replay --profile tools pull
+docker compose --profile tools config --quiet
+docker compose --profile tools pull
 ~~~
 
 Check every command succeeds. Don't paste .env or logs containing credentials. Check free space with df -h ../../data/frigate/media. The analysis image is the exact previously successful release; used only for FFmpeg and Python, no model downloads. No privileged mode or GPU passthrough. Frigate runs at most 3 CPUs/4 GiB plus temporary cache; adjust after measurements, not before. MQTT is authenticated on the project network. Docker administration is a trusted boundary.
@@ -28,13 +28,11 @@ Check every command succeeds. Don't paste .env or logs containing credentials. C
 Validate actual Frigate schema before starting (official CLI):
 ~~~sh
 docker compose run --rm --no-deps --entrypoint python3 frigate -u -m frigate --validate-config
-docker compose --profile tools run --rm --no-deps tools prepare
-docker compose --profile replay up -d mqtt simulator publisher frigate
-docker compose --profile replay ps
-docker compose logs --tail=80 publisher simulator
+docker compose up -d mqtt frigate
+docker compose ps
 ~~~
 
-The preparation step reuses already downloaded CC BY 2.0 cardinal and blue jay footage, verifies checksums, creates 720p H264/AAC clips with eight-second synthetic gray/silent separators, publishes a continuous loop by stream copy, and retains a manifest with source attribution and expected species. It refuses to overwrite a corrupt existing replay. Gray screens are test fixtures, not natural empty-backyard negatives. No individual arrival/departure ground truth inferred from clip boundaries.
+For simulated footage, install and start the [standalone virtual camera](../deploy/virtual-camera/README.md) on the Frigate project network after the network is created. The former embedded publisher and prepare command have been retired.
 
 ## Verify recording, not just startup
 
@@ -60,9 +58,9 @@ Open http://localhost:8971. First startup creates an admin password; retrieve it
 Keep Frigate running, disconnect only publisher, wait 35 seconds, restart publisher, verify a new recorded interval. On server:
 ~~~sh
 start=$(date +%s)
-docker compose --profile replay stop publisher
+(cd ../virtual-camera && docker compose stop publisher)
 sleep 35
-docker compose --profile replay start publisher
+(cd ../virtual-camera && docker compose start publisher)
 docker compose --profile tools run --rm --no-deps tools verify
 end=$(date +%s)
 docker compose --profile tools run --rm --no-deps tools audit "$start" "$end"
@@ -73,10 +71,10 @@ Check Frigate's Review/Explore for actual bird events; recording success does no
 
 ## Switch to a real camera (only after lab checks)
 
-Stop publisher and simulator, keep persistent archive. Ideally make a separate camera name and media directory for real recordings so synthetic footage never contaminates real statistics; the helper currently checks camera name backyard. To use the exact same helper, create a fresh separate Frigate data/media location (stop stack first, copy config into fresh config directory, update .env; never delete lab media), keep camera name backyard. Replace the go2rtc stream source with your private camera RTSP address in persistent config.yml or validated UI. Prefer H264/AAC main stream, stable keyframes, actual microphone enabled; set detect dimensions/fps to an appropriate low-resolution stream if needed. Keep video stream copy; if source audio not AAC use the documented AAC record preset and adjust the restream verification accordingly. Use private site-to-site VPN or equivalent with an authorized camera account; never port-forward RTSP. Remote camera reachability from Docker, encryption, bandwidth, power, clock, weather rating and privacy require actual commissioning. Do not expose credentials in logs or Git.
+Stop the standalone virtual camera publisher and simulator, keep persistent archive. Ideally make a separate camera name and media directory for real recordings so synthetic footage never contaminates real statistics; the helper currently checks camera name backyard. To use the exact same helper, create a fresh separate Frigate data/media location (stop stack first, copy config into fresh config directory, update .env; never delete lab media), keep camera name backyard. Replace the go2rtc stream source with your private camera RTSP address in persistent config.yml or validated UI. Prefer H264/AAC main stream, stable keyframes, actual microphone enabled; set detect dimensions/fps to an appropriate low-resolution stream if needed. Keep video stream copy; if source audio not AAC use the documented AAC record preset and adjust the restream verification accordingly. Use private site-to-site VPN or equivalent with an authorized camera account; never port-forward RTSP. Remote camera reachability from Docker, encryption, bandwidth, power, clock, weather rating and privacy require actual commissioning. Do not expose credentials in logs or Git.
 
 ~~~sh
-docker compose --profile replay stop publisher simulator
+(cd ../virtual-camera && docker compose stop publisher simulator)
 # Edit config.yml privately and validate it; use separate archive for real site.
 docker compose run --rm --no-deps --entrypoint python3 frigate -u -m frigate --validate-config
 docker compose up -d mqtt frigate
@@ -88,14 +86,14 @@ Verify live view, actual audio, historical playback and longer soak; choose rete
 ## Stop test services
 
 ~~~sh
-docker compose --profile replay --profile tools down
+docker compose --profile tools down
 ~~~
-No -v, no deletion of media or config. Only this separate project is stopped. If keeping Frigate running for recording, stop just the replay publisher/simulator when switching sources; never leave continuous test recording unattended without checking storage.
+No -v, no deletion of media or config. Stop the virtual camera separately before taking down the Frigate project network. If keeping Frigate running for recording, stop just the virtual camera when switching sources; never leave continuous test recording unattended without checking storage.
 
 ## Troubleshooting
 
 - If validation fails, send the schema error with secrets redacted; don't start the stack in safe mode.
-- If no source audio: inspect publisher/simulator logs and the source/check output. If source passes but restream fails, isolate go2rtc. If both pass but historical fails, check Frigate recording configuration, ffmpeg logs and index.
+- If no source audio: inspect virtual camera publisher/simulator logs and the source/check output. If source passes but restream fails, isolate go2rtc. If both pass but historical fails, check Frigate recording configuration, ffmpeg logs and index.
 - If historical clips are too short, check recording timestamps, gaps and cache/index delay. Verify server clock.
 - If live viewing fails but verify passes, use MSE, test browser codec support and tunnel; do not open additional ports just to fix the preview.
 - If host resource limits are hit, stop replay and inspect docker stats; don't disable limits blindly. No hardware acceleration until checked.
