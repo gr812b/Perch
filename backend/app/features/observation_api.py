@@ -1,6 +1,7 @@
 """Authenticated observation API. Only known camera/record identifiers reach media upstreams."""
 import math
 import re
+from contextlib import closing
 from typing import Annotated
 from urllib.parse import quote
 
@@ -269,7 +270,7 @@ def event_clip_path(item):
 def byte_range(value, size):
     if not value:
         return 0, size, 200
-    match = re.fullmatch(r"bytes=(\d*)-(\d*)", value)
+    match = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", value)
     if not match or not any(match.groups()):
         raise HTTPException(416, "Single valid byte range required", headers={"Content-Range": f"bytes */{size}"})
     first, last = match.groups()
@@ -308,7 +309,7 @@ def preserve_clip(oid: int, request: Request) -> Observation:
         raise HTTPException(409, "Wait for the tracked event to finish before keeping its clip")
     cap = min(64 * 1024**2, state.settings.clip_budget)
     try:
-        with state.upstream.media(event_clip_path(item)) as source:
+        with closing(state.upstream.media(event_clip_path(item))) as source:
             source.raise_for_status()
             if source.headers.get("content-type", "").split(";")[0] not in ("video/mp4", "application/octet-stream"):
                 raise ValueError("Unexpected clip format")
