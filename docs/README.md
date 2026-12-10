@@ -7,6 +7,7 @@ Read only the pages needed for a task. `AGENTS.md` is the short agent entrypoint
 | What this product should do | [REQUIREMENTS.md](REQUIREMENTS.md) |
 | Data flow and code boundaries | [ARCHITECTURE.md](ARCHITECTURE.md) |
 | Why a lasting choice was made | [DECISIONS.md](DECISIONS.md) |
+| YA-WAMF reference deployment | [YAWAMF_LAB.md](YAWAMF_LAB.md) |
 | Frigate recording, replay and verification | [FRIGATE_LAB.md](FRIGATE_LAB.md) |
 | Running, updating or recovering the server | [OPERATIONS.md](OPERATIONS.md) |
 | What has actually been done and what's next | [ROADMAP.md](ROADMAP.md) |

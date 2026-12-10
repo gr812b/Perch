@@ -1,0 +1,12 @@
+# Explicit opt-in ONLY after owner account, guest access and media auth are verified.
+# Use -f docker-compose.yaml -f compose.caddy.yaml for subsequent up/recreate.
+services:
+  yawamf:
+    networks:
+      web:
+        aliases:
+          - perch-yawamf-web
+networks:
+  web:
+    external: true
+    name: web
