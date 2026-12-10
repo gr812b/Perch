@@ -31,6 +31,7 @@ export function Observatory() {
   const [items, setItems] = useState<Observation[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [species, setSpecies] = useState('');
+  const [day, setDay] = useState('');
   const [favorites, setFavorites] = useState(false);
   const [status, setStatus] = useState<Status>();
   const [counts, setCounts] = useState<Count[]>([]);
@@ -55,10 +56,21 @@ export function Observatory() {
   }, []);
   useEffect(() => { void checkSession(); }, [checkSession]);
 
+  const journalFilters = useCallback(() => {
+    if (tab !== 'Journal') return {};
+    const start = day ? new Date(day + 'T00:00:00') : undefined;
+    const end = start ? new Date(start) : undefined;
+    if (end) end.setDate(end.getDate() + 1);
+    return { species: species && species !== '__unknown__' ? species : undefined,
+      unknown: species === '__unknown__', favorite: favorites,
+      start: start ? start.getTime() / 1000 : undefined,
+      end: end ? end.getTime() / 1000 : undefined };
+  }, [day, species, favorites, tab]);
+
   const refresh = useCallback(async () => {
     try {
       const [journal, state, totals] = await Promise.all([
-        api.GET('/api/journal', { params: { query: { limit: 24, species: species || undefined, favorite: favorites } } }),
+        api.GET('/api/journal', { params: { query: { limit: 24, ...journalFilters() } } }),
         api.GET('/api/status'), api.GET('/api/counts'),
       ]);
       if (journal.response.status === 401) { setSession('signed-out'); return; }
@@ -70,13 +82,15 @@ export function Observatory() {
       setLoaded(true);
       setError('');
     } catch { setError('Could not load journal. Try refreshing.'); }
-  }, [species, favorites]);
+  }, [journalFilters]);
 
   useEffect(() => {
     if (session !== 'signed-in') return;
     setLoaded(false);
     void refresh();
-  }, [session, refresh]);
+    const timer = tab === 'Today' ? window.setInterval(() => void refresh(), 45000) : undefined;
+    return () => { if (timer !== undefined) window.clearInterval(timer); };
+  }, [session, refresh, tab]);
 
   useEffect(() => {
     if (session !== 'signed-in' || tab !== 'Live' || !showPreview) return;
@@ -120,7 +134,7 @@ export function Observatory() {
     setBusy(true);
     try {
       const result = await api.GET('/api/journal', { params: { query: {
-        limit: 24, before: cursor, species: species || undefined, favorite: favorites,
+        limit: 24, before: cursor, ...journalFilters(),
       } } });
       if (!result.data) throw new Error();
       const page = result.data;
@@ -198,7 +212,7 @@ export function Observatory() {
     {tab === 'Explore' && <section><h2>Species evidence</h2>
       <p className="muted">All imported captures at this site; repeated tracks and replay cycles are not independent visits.</p>
       <div className="species-list">{counts.map(c => <button key={c.species ?? 'unknown'}
-        onClick={() => { setSpecies(c.species ?? ''); setTab('Journal'); }}>
+        onClick={() => { setSpecies(c.species ?? '__unknown__'); setTab('Journal'); }}>
         <span>{c.species ?? 'Unknown bird'}</span><strong>{c.captures}</strong></button>)}
       {!counts.length && <p>No imported evidence yet.</p>}</div>
     </section>}
@@ -207,8 +221,9 @@ export function Observatory() {
         {tab === 'Journal' && <button onClick={() => void refresh()}>Refresh</button>}</div>
       {tab === 'Journal' && <div className="filters">
         <label>Species<select value={species} onChange={e => setSpecies(e.target.value)}>
-          <option value="">All species</option>{counts.filter(c => c.species).map(c =>
+          <option value="">All species</option><option value="__unknown__">Unknown bird</option>{counts.filter(c => c.species).map(c =>
           <option key={c.species!}>{c.species}</option>)}</select></label>
+        <label>Date<input type="date" value={day} onChange={e => setDay(e.target.value)} /></label>
         <label className="check"><input type="checkbox" checked={favorites}
           onChange={e => setFavorites(e.target.checked)} /> Favorites</label></div>}
       {!loaded && <p role="status">Loading observations…</p>}
