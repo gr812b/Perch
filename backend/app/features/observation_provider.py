@@ -36,6 +36,7 @@ class Settings:
         self.lookback = max(60, int(os.getenv("PERCH_INITIAL_LOOKBACK_SECONDS", "86400")))
         self.overlap = max(60, int(os.getenv("PERCH_SYNC_OVERLAP_SECONDS", "600")))
         self.frame_budget = max(0, int(os.getenv("PERCH_FRAME_BUDGET_MB", "512"))) * 1024**2
+        self.clip_budget = max(0, int(os.getenv("PERCH_CLIP_BUDGET_MB", "1024"))) * 1024**2
         self.preserve_frames = os.getenv("PERCH_PRESERVE_FRAMES", "false").lower() == "true"
         self.password_hash = os.getenv("PERCH_OWNER_PASSWORD_HASH", "")
         self.secure_cookie = os.getenv("PERCH_COOKIE_SECURE", "true").lower() == "true"
