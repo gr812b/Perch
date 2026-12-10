@@ -8,8 +8,9 @@ export function LivePlayer() {
   const [connection, setConnection] = useState<Connection>('connecting');
   const [attempt, retry] = useState(0);
   useEffect(() => {
-    const video = ref.current;
-    if (!video) return;
+    const element = ref.current;
+    if (!element) return;
+    const video: HTMLVideoElement = element;
     const Media = window.MediaSource;
     if (!Media || !Media.isTypeSupported('video/mp4; codecs="avc1.640033,mp4a.40.2"')) {
       setConnection('unavailable');
