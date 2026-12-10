@@ -4,7 +4,7 @@ import json
 import sqlite3
 import time
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pydantic import BaseModel
@@ -57,7 +57,7 @@ def canonical(value):
 
 
 def utc(value):
-    date = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    date = datetime.fromisoformat(value)
     if date.tzinfo is None:
         raise ValueError("Provider timestamp must have a timezone")
     return date.timestamp()
@@ -282,15 +282,17 @@ class Store:
     def clip_chunks(self, oid, start, count):
         # StreamingResponse iterates synchronously in a thread pool; one private
         # connection is used sequentially, never concurrently, across iterations.
-        with closing(sqlite3.connect(self.path, check_same_thread=False)) as db:
-            with db.blobopen("clips", "data", oid, readonly=True) as blob:
-                blob.seek(start)
-                while count:
-                    chunk = blob.read(min(count, 256 * 1024))
-                    if not chunk:
-                        raise RuntimeError("Preserved clip unexpectedly truncated")
-                    count -= len(chunk)
-                    yield chunk
+        with (
+            closing(sqlite3.connect(self.path, check_same_thread=False)) as db,
+            db.blobopen("clips", "data", oid, readonly=True) as blob,
+        ):
+            blob.seek(start)
+            while count:
+                chunk = blob.read(min(count, 256 * 1024))
+                if not chunk:
+                    raise RuntimeError("Preserved clip unexpectedly truncated")
+                count -= len(chunk)
+                yield chunk
 
     def session(self, token, auth_version, expires=None):
         key = hashlib.sha256(token.encode()).hexdigest()
@@ -313,4 +315,4 @@ class Store:
 
 
 def iso(value):
-    return datetime.fromtimestamp(value, timezone.utc).isoformat()
+    return datetime.fromtimestamp(value, UTC).isoformat()
