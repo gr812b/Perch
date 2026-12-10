@@ -5,8 +5,10 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path("/data")
@@ -68,6 +70,30 @@ def validate(path):
     return info
 
 
+def native_compatible(info, args):
+    """Only bypass normalization for a single complete, compatible MP4."""
+    video, audio = stream(info, "video"), stream(info, "audio")
+    if not video or not audio or args.start or args.duration is not None or len(args.video) != 1:
+        return False
+    try:
+        return (
+            "mp4" in info["format"]["format_name"].split(",")
+            and video["codec_name"] == "h264" and audio["codec_name"] == "aac"
+            and video["width"] == args.width and video["height"] == args.height
+            and video["pix_fmt"] == "yuv420p"
+            and video["sample_aspect_ratio"] == "1:1"
+            and Fraction(video["avg_frame_rate"]) == Fraction(args.fps)
+            and Fraction(video["r_frame_rate"]) == Fraction(args.fps)
+            and video.get("field_order") == "progressive"
+            and not any(x.get("rotation", 0) for x in video.get("side_data_list", []))
+            and float(video["start_time"]) == float(audio["start_time"]) == 0
+            and abs(float(video["duration"]) - float(audio["duration"])) <= 0.1
+            and len(info["streams"]) == 2
+        )
+    except (KeyError, ValueError, TypeError, ZeroDivisionError):
+        return False
+
+
 def prepare(args):
     dest = profile(args.name)
     if dest.exists():
@@ -122,15 +148,23 @@ def prepare(args):
                     "-sc_threshold", "0", "-c:a", "aac", "-ar", "48000", "-ac", "1",
                     "-b:a", "96k", "-af", "apad", "-shortest", "-t", str(requested),
                     "-movflags", "+faststart", str(out)]
-            print(f"Preparing {p.name}", flush=True)
-            run(cmd)
+            native = native_compatible(info, args)
+            if native:
+                print(f"Copying compatible original {p.name} without re-encoding", flush=True)
+                shutil.copyfile(p, out)
+            else:
+                print(f"Transcoding {p.name} ({requested:.1f}s); progress below", flush=True)
+                cmd[cmd.index("error")] = "warning"
+                cmd.insert(1, "-stats")
+                run(cmd)
             output = validate(out)
             d = seconds(output)
             manifest["timeline"].append({
                 "source": str(p.relative_to(ROOT)), "sha256": sha(p),
                 "source_start": args.start, "source_requested_duration": requested,
                 "replay_start": position, "replay_end": position + d,
-                "audio": "source_normalized_and_padded" if real_audio else "synthetic_silence",
+                "video_processing": "original_file_copy" if native else "transcoded",
+                "audio": "original_unchanged" if native else ("source_normalized_and_padded" if real_audio else "synthetic_silence"),
                 "source_video": {k: stream(info, "video").get(k) for k in
                                  ("width", "height", "avg_frame_rate", "start_time", "time_base")},
             })
@@ -141,11 +175,17 @@ def prepare(args):
         playlist = stage / "concat.txt"
         playlist.write_text("".join(f"file '{p.name}'\n" for p in segments))
         loop = ready / "loop.mp4"
-        run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-f", "concat",
-             "-safe", "1", "-i", str(playlist), "-map", "0:v:0", "-map", "0:a:0",
-             "-c", "copy", "-movflags", "+faststart", str(loop)])
+        if len(segments) == 1:
+            segments[0].rename(loop)
+        else:
+            run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-f", "concat",
+                 "-safe", "1", "-i", str(playlist), "-map", "0:v:0", "-map", "0:a:0",
+                 "-c", "copy", "-movflags", "+faststart", str(loop)])
         manifest["duration"] = seconds(validate(loop))
         manifest["sha256"] = sha(loop)
+        if len(segments) == 1 and manifest["timeline"][0]["video_processing"] == "original_file_copy":
+            if manifest["sha256"] != manifest["timeline"][0]["sha256"]:
+                raise ValueError("Native replay copy differs from source")
         (ready / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         if dest.exists():
             raise ValueError(f"Profile appeared during preparation: {dest}")
