@@ -9,7 +9,7 @@ First confirm the existing network and data locations (commands assume the stand
 docker network inspect perch-frigate_default --format '{{.Name}}'
 mkdir -p ~/docker/compose/virtual-camera
 cd ~/docker/compose/virtual-camera
-# Copy docker-compose.yaml, camera.py and .env.example from deploy/virtual-camera in the repository.
+# Copy docker-compose.yaml, camera.py, camera.sh and .env.example from deploy/virtual-camera in the repository.
 test -e .env || cp .env.example .env
 # Edit PERCH_UID and PERCH_GID to match id -u / id -g, and paths if customized.
 docker compose config --quiet
@@ -17,14 +17,23 @@ docker compose pull
 docker compose run --rm prepare list
 docker compose run --rm prepare verify current
 ```
-The existing current fixture is reused, not copied. Only after the checks pass, stop the old publisher and simulator (not Frigate/MQTT); do not run both publishers or both DNS aliases concurrently.
+The existing current fixture is reused, not copied. For a fresh setup without current, prepare a local or dataset profile first, set CAMERA_PROFILE in .env and verify that profile instead.
+
+The original embedded Frigate publisher/simulator have been retired. On an existing installation, if they still exist, run the following before replacing the old Frigate Compose file:
+
 ```sh
-(cd ../frigate && docker compose --profile replay stop publisher simulator)
+(cd ../frigate && docker compose --profile replay stop publisher simulator && docker compose --profile replay rm -f publisher simulator)
+```
+
+Then copy the updated Frigate docker-compose.yaml and lab.py from deploy/frigate without changing .env or persistent config. Frigate and MQTT stay running; do not use down or remove volumes.
+
+```sh
 docker compose up -d
 docker compose logs --tail=50 publisher simulator
 (cd ../frigate && docker compose --profile tools run --rm --no-deps tools verify)
 ```
-The RTSP URL remains rtsp://simulator:8554/camera for Frigate and its lab verifier. New consumers can use rtsp://virtual-camera:8554/camera on the private network. Avoid starting the old replay profile while this component is active. Rollback: run docker compose down here (no volumes are deleted), then in ../frigate run docker compose --profile replay up -d simulator publisher. Keep all old archives.
+
+The RTSP URL remains rtsp://simulator:8554/camera for existing Frigate consumers and its verifier. New consumers can use rtsp://virtual-camera:8554/camera on the private network. The Frigate network must exist before starting this stack. Keep all old archives.
 
 ## Sources and profiles
 
@@ -54,11 +63,9 @@ docker compose run --rm prepare import kagu --dataset kagu \
 Replace all example paths and placeholder reuse terms before running. For any single recording use --start/--duration (seconds) to select an interval. Multiple input files play in explicit command order, without invented intermediate footage. Use --width 1920 --height 1080 or 3840/2160 when needed; defaults match the current 720p/25fps lab. Preparation transcodes once to H264/AAC (including explicit synthetic silence if allowed); streaming uses cheap packet copy. Large sources require enough temporary and final disk space. No audio means acoustic benchmarks are invalid; source audio may be padded to align with video. Verify source audio separately for acoustic tests.
 
 ```sh
-docker compose run --rm prepare list
-docker compose run --rm prepare verify kagu
-# Edit CAMERA_PROFILE=kagu in .env, then:
-docker compose up -d --no-deps --force-recreate publisher
-docker compose logs --tail=50 publisher
+sh camera.sh list
+sh camera.sh switch kagu
+sh camera.sh status
 ```
 Switching restarts playback from the beginning and produces a short outage, like a reconnecting camera. Old profiles remain intact. Use a separate Frigate test camera/database or record the switch time and exclude transition intervals from comparisons. Real installation must not share the synthetic journal/archive.
 
