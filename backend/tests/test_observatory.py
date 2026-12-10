@@ -63,11 +63,14 @@ def test_provider_pagination_revision_correction_and_backup(tmp_path, monkeypatc
         assert len(store.evidence("lab", item.id)["annotations"]) == 1
         assert store.list("other-site") == []
         store.preserve(item.id, item.observed_at, "image/jpeg", b"frame-bytes", 1000)
+        store.preserve_clip(item.id, b"0123456789", 1000)
         backup = tmp_path / "backup.sqlite3"
         store.backup(backup)
         restored = Store(backup)
         assert restored.get("lab", item.id).preserved_frame
         assert restored.frame(item.id)["data"] == b"frame-bytes"
+        assert restored.get("lab", item.id).preserved_clip
+        assert b"".join(restored.clip_chunks(item.id, 2, 4)) == b"2345"
         assert restored.get("lab", item.id).species == "Siberian Jay"
 
 
@@ -85,8 +88,10 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
                        observed_at=time.time(), provider_species="Jay")
         oid = store.ingest(item, {"source": "synthetic fixture"})
         store.preserve(oid, item.observed_at, "image/jpeg", b"frame", 100)
+        store.preserve_clip(oid, b"0123456789", 100)
         assert client.get("/api/journal").status_code == 401
         assert client.get(f"/api/journal/{oid}/frame").status_code == 401
+        assert client.get(f"/api/journal/{oid}/clip").status_code == 401
         assert client.post("/api/session", json={"password": "owner-only"}).status_code == 403
         assert client.post("/api/session", headers=headers, json={"password": "wrong"}).status_code == 401
         response = client.post("/api/session", headers=headers, json={"password": "owner-only"})
@@ -99,6 +104,10 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert result.json()["species"] is None and result.json()["corrected"]
         frame = client.get(f"/api/journal/{oid}/frame")
         assert frame.content == b"frame" and frame.headers["cache-control"] == "no-store"
+        clip = client.get(f"/api/journal/{oid}/clip", headers={"Range": "bytes=2-5"})
+        assert clip.status_code == 206 and clip.content == b"2345"
+        assert clip.headers["content-range"] == "bytes 2-5/10"
+        assert client.get(f"/api/journal/{oid}/clip", headers={"Range": "bytes=99-"}).status_code == 416
         assert client.get("/api/journal/99999/frame").status_code == 404
         assert client.get("/api/recording", params={"start": 0, "end": 10000}).status_code == 400
         assert client.delete("/api/session", headers=headers).status_code == 200
