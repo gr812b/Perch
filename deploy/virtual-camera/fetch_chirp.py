@@ -119,7 +119,7 @@ def small_download(url, target):
 
 def data_root():
     config = json.loads(subprocess.check_output(
-        ["docker", "compose", "config", "--format", "json"], text=True))
+        ["docker", "compose", "--profile", "tools", "config", "--format", "json"], text=True))
     volumes = config["services"]["prepare"]["volumes"]
     return Path(next(v["source"] for v in volumes if v["target"] == "/data")).resolve()
 
