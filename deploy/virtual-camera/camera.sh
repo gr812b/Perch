@@ -1,8 +1,14 @@
 #!/bin/sh
 # Run from the virtual-camera directory. No secret values are printed.
 set -eu
-test "$#" -ge 1 || { echo "Usage: sh camera.sh {list|status|switch PROFILE}" >&2; exit 2; }
+test "$#" -ge 1 || { echo "Usage: sh camera.sh {list|status|switch PROFILE|fetch chirp [OPTIONS]}" >&2; exit 2; }
 case "$1" in
+  fetch)
+    shift
+    test "$#" -ge 1 && test "$1" = chirp || { echo "Currently automated fetching supports chirp only" >&2; exit 2; }
+    shift
+    exec python3 fetch_chirp.py "$@"
+    ;;
   list) exec docker compose run --rm prepare list ;;
   status) docker compose ps; exec docker compose logs --tail=15 publisher ;;
   switch)
@@ -17,5 +23,5 @@ case "$1" in
     unset CAMERA_PROFILE
     docker compose up -d --no-deps --force-recreate publisher
     ;;
-  *) echo "Usage: sh camera.sh {list|status|switch PROFILE}" >&2; exit 2 ;;
+  *) echo "Usage: sh camera.sh {list|status|switch PROFILE|fetch chirp [OPTIONS]}" >&2; exit 2 ;;
 esac
