@@ -19,7 +19,7 @@ def validate(path):
             raise ValueError("Backup integrity check failed")
         if db.execute("PRAGMA user_version").fetchone()[0] != 1:
             raise ValueError("Unsupported backup schema")
-        required = {"observations", "revisions", "annotations", "frames", "state", "sessions"}
+        required = {"observations", "revisions", "annotations", "frames", "clips", "state", "sessions"}
         actual = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not required <= actual:
             raise ValueError("Not a Perch journal database")
