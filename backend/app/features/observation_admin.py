@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+from contextlib import closing
 from pathlib import Path
 
 from app.features.observation_store import Store
@@ -13,7 +14,7 @@ from app.features.owner_auth import password_hash
 
 
 def validate(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db:
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("Backup integrity check failed")
         if db.execute("PRAGMA user_version").fetchone()[0] != 1:
@@ -57,8 +58,11 @@ def main():
             with target.open("wb") as stream:
                 shutil.copyfileobj(sys.stdin.buffer, stream)
             validate(target)
-            with sqlite3.connect(target) as db:
-                db.execute("DELETE FROM sessions")
+            with closing(sqlite3.connect(target)) as db:
+                with db:
+                    db.execute("DELETE FROM sessions")
+                db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                db.execute("PRAGMA journal_mode=DELETE")
             os.chmod(target, 0o600)
             # Atomic create, refuses overwrite even if another process raced us.
             os.link(target, path)
