@@ -1,4 +1,5 @@
 """Provider boundary: fixed upstreams, bounded polling, raw evidence, no DB coupling."""
+import logging
 import os
 import re
 import threading
@@ -61,7 +62,7 @@ class Upstream:
             response.raise_for_status()
             rows = response.json()
             if not isinstance(rows, list):
-                raise ValueError("Expected YA-WAMF event list")
+                raise TypeError("Expected YA-WAMF event list")
             yield from rows
             next_offset = response.headers.get("X-Next-Offset")
             if next_offset is None:
@@ -226,9 +227,9 @@ class Sync:
             while not self.stop.is_set():
                 try:
                     self.run()
-                except Exception:
-                    # Persisted status exposes failure; cursor stays put for retry.
-                    pass
+                except Exception as exc:  # noqa: BLE001 - worker boundary; retry after unexpected failures
+                    # Avoid leaking URLs or credentials from provider exceptions.
+                    logging.getLogger(__name__).warning("Provider sync failed: %s", type(exc).__name__)
                 watermark = self.store.get_state(self.key + ":watermark", 0)
                 delay = 2 if watermark and time.time()-watermark > 3600 else self.settings.interval
                 self.stop.wait(delay)
