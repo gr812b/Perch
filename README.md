@@ -2,7 +2,7 @@
 
 Self-hosted bird observatory. Start with one outdoor camera and microphone, preserve source evidence, and build reliable visual encounters and separate acoustic observations.
 
-Current milestone: establish reliable Frigate/go2rtc recording and replay, then evaluate YA-WAMF and BirdNET-Go as reference providers for the Perch gift UI. The bounded analysis prototype has run on the real server (video, YOLO and BioCLIP succeeded; simulated capture lost audio). See [roadmap](docs/ROADMAP.md), [gift requirements](docs/REQUIREMENTS.md), [architecture](docs/ARCHITECTURE.md), [experiment results](docs/EXPERIMENTS.md) and [research plan](docs/MODEL_EVALUATION.md). No production recorder, live wildlife dashboard or authentication deployed yet. The following commands are for the existing experimental prototype, not the planned production NVR.
+Current milestone: the standalone virtual camera, Frigate/go2rtc archive and YA-WAMF visual reference provider passed private lab checks. The first Perch observation core (persistent journal, original media access, owner corrections, secure live relay and web UI) is implemented for integration validation; not published or field-validated. See [observation core and acceptance runbook](docs/OBSERVATION_CORE.md), [roadmap](docs/ROADMAP.md), [gift requirements](docs/REQUIREMENTS.md) and [architecture](docs/ARCHITECTURE.md). The bounded capture commands below remain experimental, not the continuous recorder.
 
 Copy .env.example to .env for Compose configuration. Never commit camera credentials, recordings or secrets.
 
@@ -69,7 +69,7 @@ On your Linux server, make a folder such as `~/docker/compose/PROJECT/` containi
 - `docker-compose.yaml` (the copy from this repo)
 - `.env` (generated locally and edited for production; never commit it)
 
-Create your existing shared Caddy network once, if not already present: `docker network create web`. Configure Caddy to reverse-proxy the `APP_SLUG-web` alias on that network at port `80` (example: `demo-web:80`). Then:
+Create the private recorder network via the Frigate deployment first, and configure the stateful owner settings using the [observation core runbook](docs/OBSERVATION_CORE.md). Create your existing shared Caddy network once, if not already present: `docker network create web`. Only after authentication/media denial and recipient playback are tested, configure Caddy to reverse-proxy the `APP_SLUG-web` alias on that network at port `80` (example: `demo-web:80`). Then:
 
 ```sh
 docker compose --env-file .env -f docker-compose.yaml pull

@@ -1,6 +1,6 @@
 # Operations
 
-**Current scope:** local development only. Do not publish Perch through Caddy until authentication and media authorization are implemented and tested. The experimental analysis image bundles FFmpeg and isolated vision/audio runtimes; see README for the opt-in test profile. Store its output outside Git, restrict filesystem access and set a retention budget before continuous recording.
+**Current scope:** private Frigate/YA-WAMF/virtual-camera lab validated. Perch observation core is implemented for integration validation; do not publish through Caddy until actual authentication and media authorization tests pass. Use [the stateful setup and backup runbook](OBSERVATION_CORE.md) for the new application. The analysis image remains experimental.
 
 ## Release
 
@@ -20,11 +20,11 @@ Use `.env` alongside Compose, never committed. For private GHCR packages, first 
 
 ## Roll forward and back
 
-Prefer `IMAGE_TAG=sha-<40-hex-main-commit-sha>` over `latest`, changing only one `.env` value to update both app images together. Use the preceding known-good SHA tag to roll back after a bad release. This recipe assumes stateless services; it does **not** roll back DB schema or persistent data.
+Prefer `IMAGE_TAG=sha-<40-hex-main-commit-sha>` over `latest`, changing only one `.env` value to update both app images together. Use the preceding known-good SHA tag to roll back after a bad release. This recipe does **not** roll back DB schema or persistent data; back up and restore the corresponding schema snapshot if necessary.
 
 ## Backups and data policy
 
-Web/API remain stateless; analysis bind-mounts PERCH_DATA_DIR (default ../../data/perch relative to docker/compose/perch) with model caches and recordings. Create this directory as your host user before running the test; Compose will not silently create a root-owned directory. Back up recordings and provenance separately; never publish them. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
+The API now owns a versioned SQLite database in the perch_state named volume, including bounded protected media. See OBSERVATION_CORE.md for online backup and non-destructive restore. Analysis separately bind-mounts PERCH_DATA_DIR (default ../../data/perch relative to docker/compose/perch) with model caches and recordings. Create this directory as your host user before running the test; Compose will not silently create a root-owned directory. Back up recordings and provenance separately; never publish them. If a project adds DB/uploads/credentials, explicitly document volume paths, backup commands, and an actual restore test before production. Never use `docker compose down -v` as an ordinary restart.
 
 ## Common issues
 

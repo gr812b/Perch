@@ -1,0 +1,318 @@
+"""Durable observation journal. Raw provider revisions are append-only."""
+import hashlib
+import json
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import BaseModel
+
+
+class Capture(BaseModel):
+    site: str
+    provider: str
+    source_id: str
+    camera: str
+    event_id: str | None = None
+    observed_at: float
+    start: float | None = None
+    end: float | None = None
+    provider_species: str | None = None
+    species_score: float | None = None
+    detection_score: float | None = None
+    model: str | None = None
+    has_frame: bool = False
+    has_clip: bool = False
+    hidden: bool = False
+
+
+class Observation(BaseModel):
+    id: int
+    site: str
+    provider: str
+    source_id: str
+    camera: str
+    event_id: str | None
+    observed_at: float
+    start: float | None
+    end: float | None
+    provider_species: str | None
+    species: str | None
+    species_score: float | None
+    detection_score: float | None
+    model: str | None
+    favorite: bool
+    corrected: bool
+    note: str
+    has_frame: bool
+    has_clip: bool
+    preserved_frame: bool = False
+    preserved_clip: bool = False
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def utc(value):
+    date = datetime.fromisoformat(value)
+    if date.tzinfo is None:
+        raise ValueError("Provider timestamp must have a timezone")
+    return date.timestamp()
+
+
+class Store:
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.execute("PRAGMA journal_mode=WAL")
+            version = db.execute("PRAGMA user_version").fetchone()[0]
+            if version > 1:
+                raise RuntimeError("Database newer than this release; restore matching backup")
+            if version == 0:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS observations (
+                    id INTEGER PRIMARY KEY, site TEXT NOT NULL, provider TEXT NOT NULL,
+                    source_id TEXT NOT NULL, camera TEXT NOT NULL, event_id TEXT,
+                    observed_at REAL NOT NULL, start REAL, end REAL,
+                    provider_species TEXT, species_score REAL, detection_score REAL,
+                    model TEXT, has_frame INTEGER NOT NULL, has_clip INTEGER NOT NULL,
+                    favorite INTEGER NOT NULL DEFAULT 0,
+                    corrected INTEGER NOT NULL DEFAULT 0, corrected_species TEXT,
+                    note TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0,
+                    UNIQUE(site, provider, source_id)
+                );
+                CREATE INDEX IF NOT EXISTS obs_time ON observations(site, observed_at DESC, id DESC);
+                CREATE TABLE IF NOT EXISTS revisions (
+                    observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    digest TEXT NOT NULL, captured_at REAL NOT NULL, payload TEXT NOT NULL,
+                    PRIMARY KEY(observation_id, digest)
+                );
+                CREATE TABLE IF NOT EXISTS annotations (
+                    id INTEGER PRIMARY KEY, observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    created_at REAL NOT NULL, payload TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS frames (
+                    observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
+                    requested_at REAL NOT NULL, captured_at REAL NOT NULL,
+                    digest TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS clips (
+                    observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
+                    captured_at REAL NOT NULL, digest TEXT NOT NULL, data BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS sessions (
+                    digest TEXT PRIMARY KEY, expires REAL NOT NULL, auth_version TEXT NOT NULL
+                );
+                PRAGMA user_version=1;
+                COMMIT;
+                """)
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=15)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        try:
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def get_state(self, key, default=None):
+        with self.connect() as db:
+            row = db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+            return json.loads(row[0]) if row else default
+
+    def set_state(self, key, value):
+        with self.connect() as db:
+            db.execute("INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       (key, canonical(value)))
+
+    def ingest(self, capture: Capture, evidence):
+        if capture.start is not None and capture.end is not None and capture.end < capture.start:
+            raise ValueError("Invalid event interval")
+        payload = canonical(evidence)
+        digest = hashlib.sha256(payload.encode()).hexdigest()
+        fields = (capture.site, capture.provider, capture.source_id, capture.camera, capture.event_id,
+                  capture.observed_at, capture.start, capture.end, capture.provider_species,
+                  capture.species_score, capture.detection_score, capture.model, capture.has_frame,
+                  capture.has_clip, capture.hidden)
+        with self.connect() as db:
+            db.execute("""
+              INSERT INTO observations(site,provider,source_id,camera,event_id,observed_at,start,end,
+                provider_species,species_score,detection_score,model,has_frame,has_clip,hidden)
+              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              ON CONFLICT(site,provider,source_id) DO UPDATE SET
+                camera=excluded.camera,event_id=excluded.event_id,observed_at=excluded.observed_at,
+                start=COALESCE(excluded.start,observations.start),
+                end=COALESCE(excluded.end,observations.end),provider_species=excluded.provider_species,
+                species_score=excluded.species_score,detection_score=excluded.detection_score,
+                model=excluded.model,has_frame=excluded.has_frame,has_clip=excluded.has_clip,
+                hidden=excluded.hidden
+            """, fields)
+            oid = db.execute("SELECT id FROM observations WHERE site=? AND provider=? AND source_id=?",
+                             fields[:3]).fetchone()[0]
+            db.execute("INSERT OR IGNORE INTO revisions VALUES (?,?,?,?)",
+                       (oid, digest, time.time(), payload))
+        return oid
+
+    @staticmethod
+    def observation(row):
+        value = dict(row)
+        value["species"] = value["corrected_species"] if value["corrected"] else value["provider_species"]
+        return Observation.model_validate(value)
+
+    def list(self, site, limit=50, before=None, species=None, favorite=False, unknown=False, start=None, end=None):
+        where, values = ["site=?", "hidden=0"], [site]
+        if before is not None:
+            with self.connect() as db:
+                cursor = db.execute("SELECT observed_at,id FROM observations WHERE site=? AND id=?",
+                                    (site, before)).fetchone()
+            if cursor is None:
+                raise ValueError("Invalid pagination cursor")
+            where.append("(observed_at < ? OR (observed_at = ? AND id < ?))")
+            values.extend((cursor["observed_at"], cursor["observed_at"], cursor["id"]))
+        if species is not None:
+            where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END)=?")
+            values.append(species)
+        if unknown:
+            where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END) IS NULL")
+        if start is not None:
+            where.append("observed_at>=?")
+            values.append(start)
+        if end is not None:
+            where.append("observed_at<?")
+            values.append(end)
+        if favorite:
+            where.append("favorite=1")
+        with self.connect() as db:
+            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE " + " AND ".join(where)
+                              + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
+            return [self.observation(row) for row in rows]
+
+    def get(self, site, oid):
+        with self.connect() as db:
+            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE site=? AND id=? AND hidden=0",
+                             (site, oid)).fetchone()
+            return self.observation(row) if row else None
+
+    def edit(self, site, oid, changes):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM observations WHERE site=? AND id=? AND hidden=0",
+                             (site, oid)).fetchone()
+            if not row:
+                return None
+            updates = dict(changes)
+            if "species" in updates:
+                updates["corrected"] = True
+                updates["corrected_species"] = updates.pop("species")
+            if updates.pop("reset_species", False):
+                updates["corrected"] = False
+                updates["corrected_species"] = None
+            if updates:
+                db.execute("UPDATE observations SET " + ",".join(f"{k}=?" for k in updates)
+                           + " WHERE id=?", (*updates.values(), oid))
+                db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
+                           (oid, time.time(), canonical(changes)))
+            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE id=?", (oid,)).fetchone())
+
+    def stats(self, site):
+        with self.connect() as db:
+            rows = db.execute("""
+              SELECT CASE WHEN corrected THEN corrected_species ELSE provider_species END AS species,
+                     COUNT(*) AS captures FROM observations WHERE site=? AND hidden=0
+              GROUP BY species ORDER BY captures DESC
+            """, (site,)).fetchall()
+            return [dict(row) for row in rows]
+
+    def evidence(self, site, oid):
+        if not self.get(site, oid):
+            return None
+        with self.connect() as db:
+            rows = db.execute("SELECT captured_at,digest,payload FROM revisions WHERE observation_id=? ORDER BY captured_at",
+                              (oid,)).fetchall()
+            frame = db.execute("SELECT requested_at,captured_at,digest,media_type,length(data) AS bytes FROM frames WHERE observation_id=?", (oid,)).fetchone()
+            clip = db.execute("SELECT captured_at,digest,length(data) AS bytes FROM clips WHERE observation_id=?", (oid,)).fetchone()
+            edits = db.execute("SELECT created_at,payload FROM annotations WHERE observation_id=? ORDER BY id",
+                               (oid,)).fetchall()
+            return {"revisions": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows],
+                    "annotations": [{**dict(r), "payload": json.loads(r["payload"])} for r in edits],
+                    "preserved_frame": dict(frame) if frame else None,
+                    "preserved_clip": dict(clip) if clip else None}
+
+    def frame(self, oid):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM frames WHERE observation_id=?", (oid,)).fetchone()
+            return dict(row) if row else None
+
+    def preserve(self, oid, requested_at, media_type, data, budget):
+        digest = hashlib.sha256(data).hexdigest()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM frames WHERE observation_id=?", (oid,)).fetchone():
+                return
+            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+            if used + len(data) > budget:
+                raise ValueError("Frame preservation budget reached")
+            db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",
+                       (oid, requested_at, time.time(), digest, media_type, data))
+
+    def clip_info(self, oid):
+        with self.connect() as db:
+            row = db.execute("SELECT captured_at,digest,length(data) AS bytes FROM clips WHERE observation_id=?", (oid,)).fetchone()
+            return dict(row) if row else None
+
+    def preserve_clip(self, oid, data, budget):
+        digest = hashlib.sha256(data).hexdigest()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM clips WHERE observation_id=?", (oid,)).fetchone():
+                return
+            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM clips").fetchone()[0]
+            if used + len(data) > budget:
+                raise ValueError("Clip preservation budget reached")
+            db.execute("INSERT INTO clips VALUES (?,?,?,?)", (oid, time.time(), digest, data))
+
+    def clip_chunks(self, oid, start, count):
+        # StreamingResponse iterates synchronously in a thread pool; one private
+        # connection is used sequentially, never concurrently, across iterations.
+        with (
+            closing(sqlite3.connect(self.path, check_same_thread=False)) as db,
+            db.blobopen("clips", "data", oid, readonly=True) as blob,
+        ):
+            blob.seek(start)
+            while count:
+                chunk = blob.read(min(count, 256 * 1024))
+                if not chunk:
+                    raise RuntimeError("Preserved clip unexpectedly truncated")
+                count -= len(chunk)
+                yield chunk
+
+    def session(self, token, auth_version, expires=None):
+        key = hashlib.sha256(token.encode()).hexdigest()
+        with self.connect() as db:
+            if expires is not None:
+                db.execute("DELETE FROM sessions WHERE expires<=?", (time.time(),))
+                db.execute("INSERT INTO sessions VALUES (?,?,?)", (key, expires, auth_version))
+                return True
+            return bool(db.execute("SELECT 1 FROM sessions WHERE digest=? AND auth_version=? AND expires>?",
+                                   (key, auth_version, time.time())).fetchone())
+
+    def revoke(self, token):
+        with self.connect() as db:
+            db.execute("DELETE FROM sessions WHERE digest=?",
+                       (hashlib.sha256(token.encode()).hexdigest(),))
+
+    def backup(self, target):
+        with self.connect() as src, closing(sqlite3.connect(target)) as dest:
+            src.backup(dest)
+
+
+def iso(value):
+    return datetime.fromtimestamp(value, UTC).isoformat()

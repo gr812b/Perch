@@ -11,13 +11,31 @@ services:
       - no-new-privileges:true
     environment:
       APP_ENV: production
+      PERCH_STATE_PATH: /state/perch.sqlite3
+      PERCH_SITE: ${PERCH_SITE:-lab}
+      PERCH_IMPORT_FROM: ${PERCH_IMPORT_FROM:-}
+      PERCH_REPLAY_PROFILE: ${PERCH_REPLAY_PROFILE:-}
+      PERCH_CAMERA: ${PERCH_CAMERA:-backyard}
+      PERCH_OWNER_PASSWORD_HASH: ${PERCH_OWNER_PASSWORD_HASH:-}
+      PERCH_COOKIE_SECURE: ${PERCH_COOKIE_SECURE:-true}
+      PERCH_YAWAMF_URL: ${PERCH_YAWAMF_URL:-}
+      PERCH_YAWAMF_API_KEY: ${PERCH_YAWAMF_API_KEY:-}
+      PERCH_FRIGATE_URL: ${PERCH_FRIGATE_URL:-}
+      PERCH_GO2RTC_URL: ${PERCH_GO2RTC_URL:-}
+      PERCH_SYNC_SECONDS: ${PERCH_SYNC_SECONDS:-45}
+      PERCH_INITIAL_LOOKBACK_SECONDS: ${PERCH_INITIAL_LOOKBACK_SECONDS:-86400}
+      PERCH_PRESERVE_FRAMES: ${PERCH_PRESERVE_FRAMES:-false}
+      PERCH_FRAME_BUDGET_MB: ${PERCH_FRAME_BUDGET_MB:-512}
+      PERCH_CLIP_BUDGET_MB: ${PERCH_CLIP_BUDGET_MB:-1024}
+    volumes:
+      - perch_state:/state
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=3)"]
       interval: 15s
       timeout: 5s
       retries: 5
       start_period: 10s
-    networks: [default]
+    networks: [default, recorder]
 
   web:
     image: ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER}/${GHCR_REPO:?Set GHCR_REPO}-web:${IMAGE_TAG:-latest}
@@ -76,7 +94,13 @@ services:
       - simulator
     networks: [default]
 
+volumes:
+  perch_state:
+
 networks:
+  recorder:
+    external: true
+    name: ${PERCH_RECORDER_NETWORK:-perch-frigate_default}
   web:
     external: true
     name: ${WEB_NETWORK:-web}

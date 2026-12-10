@@ -1,8 +1,48 @@
-"""FastAPI app composition. Endpoints and domain logic live in their owning features."""
+"""FastAPI composition and one bounded provider worker."""
+import asyncio
+import os
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
 from app.features.health import router as health_router
+from app.features.live import router as live_router
+from app.features.observation_api import router as observation_router
+from app.features.observation_provider import Settings, Sync, Upstream
+from app.features.observation_store import Store
+from app.features.owner_auth import Auth
 
-app = FastAPI(title="Perch API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(app):
+    settings = Settings()
+    store = Store(os.getenv("PERCH_STATE_PATH", "/tmp/perch/perch.sqlite3"))
+    upstream = Upstream(settings)
+    app.state.settings = settings
+    app.state.store = store
+    app.state.upstream = upstream
+    app.state.auth = Auth(store, settings)
+    app.state.live_slots = asyncio.Semaphore(4)
+    app.state.sync = Sync(store, settings, upstream)
+    app.state.sync.start_worker()
+    try:
+        yield
+    finally:
+        app.state.sync.close()
+
+
+app = FastAPI(title="Perch API", version="0.2.0", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def private_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 app.include_router(health_router)
+app.include_router(observation_router)
+app.include_router(live_router)

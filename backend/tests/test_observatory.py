@@ -1,0 +1,128 @@
+"""Exercise durable provider, owner and media boundaries without network or datasets."""
+import time
+
+import httpx
+from fastapi.testclient import TestClient
+
+from app.features.observation_provider import Settings, Sync, Upstream, coverage
+from app.features.observation_store import Capture, Store
+from app.features.owner_auth import password_hash
+from app.main import app
+
+
+def sample():
+    return {
+        "id": 557, "detection_time": "2026-12-10T05:24:11.224623Z",
+        "observation_source": "frigate", "camera_name": "backyard",
+        "display_name": "Unknown Bird", "score": 0.4, "frigate_score": 0.71,
+        "model_id": "mobilenet_v2_birds", "frigate_event": "1796880251.224623-jv0gwf",
+        "has_snapshot": True, "has_clip": True, "classification_input": {"is_cropped": True},
+    }
+
+
+def test_provider_pagination_revision_correction_and_backup(tmp_path, monkeypatch):
+    monkeypatch.setenv("PERCH_YAWAMF_URL", "http://yawamf:8080")
+    monkeypatch.setenv("PERCH_FRIGATE_URL", "http://frigate:5000")
+    monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "test-key")
+    monkeypatch.setenv("PERCH_SITE", "lab")
+    monkeypatch.setenv("PERCH_CAMERA", "backyard")
+    monkeypatch.setenv("PERCH_PRESERVE_FRAMES", "false")
+    row = sample()
+    pages = []
+
+    def respond(request):
+        if request.url.host == "yawamf":
+            assert request.headers["x-api-key"] == "test-key"
+            assert request.url.params["sort"] == "oldest"
+            offset = int(request.url.params["offset"])
+            pages.append(offset)
+            return httpx.Response(200, json=[row] if offset == 0 else [],
+                                  headers={"X-Next-Offset": "1"} if offset == 0 else {})
+        assert request.url.path.endswith(row["frigate_event"])
+        return httpx.Response(200, json={"id": row["frigate_event"], "camera": "backyard",
+                                         "start_time": 1796880251.2, "end_time": 1796880264.0})
+
+    settings = Settings()
+    store = Store(tmp_path / "journal.sqlite3")
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        sync = Sync(store, settings, Upstream(settings, client))
+        start, end = 1796880200, 1796880300
+        sync.run(start, end)
+        sync.run(start, end)
+        assert pages == [0, 1, 0, 1]
+        item, = store.list("lab")
+        assert item.species is None and item.end == 1796880264.0
+        assert len(store.evidence("lab", item.id)["revisions"]) == 1
+        store.edit("lab", item.id, {"species": "Siberian Jay", "favorite": True})
+        row["display_name"] = "Canada Jay"
+        sync.run(start, end)
+        after, = store.list("lab")
+        assert after.species == "Siberian Jay" and after.provider_species == "Canada Jay"
+        assert after.favorite and after.corrected
+        assert len(store.evidence("lab", item.id)["revisions"]) == 2
+        assert len(store.evidence("lab", item.id)["annotations"]) == 1
+        assert store.list("other-site") == []
+        store.preserve(item.id, item.observed_at, "image/jpeg", b"frame-bytes", 1000)
+        store.preserve_clip(item.id, b"0123456789", 1000)
+        backup = tmp_path / "backup.sqlite3"
+        store.backup(backup)
+        restored = Store(backup)
+        assert restored.get("lab", item.id).preserved_frame
+        assert restored.frame(item.id)["data"] == b"frame-bytes"
+        assert restored.get("lab", item.id).preserved_clip
+        assert b"".join(restored.clip_chunks(item.id, 2, 4)) == b"2345"
+        assert restored.get("lab", item.id).species == "Siberian Jay"
+
+
+def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
+    monkeypatch.setenv("PERCH_STATE_PATH", str(tmp_path / "api.sqlite3"))
+    monkeypatch.setenv("PERCH_OWNER_PASSWORD_HASH", password_hash("owner-only"))
+    monkeypatch.setenv("PERCH_COOKIE_SECURE", "false")
+    monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "")
+    monkeypatch.setenv("PERCH_SITE", "lab")
+    monkeypatch.setenv("PERCH_CAMERA", "backyard")
+    headers = {"X-Perch-Request": "1"}
+    with TestClient(app) as client:
+        store = app.state.store
+        item = Capture(site="lab", provider="test", source_id="1", camera="backyard",
+                       observed_at=time.time(), provider_species="Jay")
+        oid = store.ingest(item, {"source": "synthetic fixture"})
+        store.preserve(oid, item.observed_at, "image/jpeg", b"frame", 100)
+        store.preserve_clip(oid, b"0123456789", 100)
+        assert client.get("/api/journal").status_code == 401
+        assert client.get(f"/api/journal/{oid}/frame").status_code == 401
+        assert client.get(f"/api/journal/{oid}/clip").status_code == 401
+        assert client.post("/api/session", json={"password": "owner-only"}).status_code == 403
+        assert client.post("/api/session", headers=headers, json={"password": "wrong"}).status_code == 401
+        response = client.post("/api/session", headers=headers, json={"password": "owner-only"})
+        assert response.status_code == 200
+        assert "HttpOnly" in response.headers["set-cookie"]
+        assert client.get("/api/journal").json()["items"][0]["species"] == "Jay"
+        assert client.patch(f"/api/journal/{oid}", json={"species": None}).status_code == 403
+        result = client.patch(f"/api/journal/{oid}", headers=headers, json={"species": None, "favorite": True})
+        assert result.status_code == 200
+        assert result.json()["species"] is None and result.json()["corrected"]
+        frame = client.get(f"/api/journal/{oid}/frame")
+        assert frame.content == b"frame" and frame.headers["cache-control"] == "no-store"
+        clip = client.get(f"/api/journal/{oid}/clip", headers={"Range": "bytes=2-5"})
+        assert clip.status_code == 206 and clip.content == b"2345"
+        assert clip.headers["content-range"] == "bytes 2-5/10"
+        assert client.get(f"/api/journal/{oid}/clip", headers={"Range": "bytes=99-"}).status_code == 416
+        assert client.get("/api/journal/99999/frame").status_code == 404
+        assert client.get("/api/recording", params={"start": 0, "end": 10000}).status_code == 400
+        assert client.delete("/api/session", headers=headers).status_code == 200
+        assert client.get("/api/journal").status_code == 401
+
+
+def test_coverage_union_and_time_order(tmp_path):
+    result = coverage([{"start_time": 0, "end_time": 3}, {"start_time": 2, "end_time": 6},
+                       {"start_time": 8, "end_time": 11}], 0, 10)
+    assert result["recorded_seconds"] == 8
+    assert result["gaps"] == [[6, 8]]
+    store = Store(tmp_path / "journal.sqlite3")
+    for i, at in enumerate([100, 300, 200]):
+        store.ingest(Capture(site="lab", provider="test", source_id=str(i),
+                             camera="backyard", observed_at=at), {})
+    first, second, third = store.list("lab")
+    assert [first.observed_at, second.observed_at, third.observed_at] == [300, 200, 100]
+    assert store.list("lab", before=second.id)[0].id == third.id

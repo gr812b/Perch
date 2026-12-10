@@ -1,6 +1,6 @@
 # Current status / next work
 
-Updated 2026-12-08. The gift and its infrastructure take precedence over experimental algorithms. See [requirements](REQUIREMENTS.md) for acceptance criteria, [architecture](ARCHITECTURE.md) for boundaries, [decisions](DECISIONS.md) for rationale, [experiment log](EXPERIMENTS.md) for evidence and [model evaluation](MODEL_EVALUATION.md) for research.
+Updated 2026-12-10. The gift and its infrastructure take precedence over experimental algorithms. See [requirements](REQUIREMENTS.md) for acceptance criteria, [architecture](ARCHITECTURE.md) for boundaries, [decisions](DECISIONS.md) for rationale, [experiment log](EXPERIMENTS.md) for evidence and [model evaluation](MODEL_EVALUATION.md) for research.
 
 ## Completed prototype
 - [x] React/FastAPI template, typed API, on-demand CI and GHCR release; successful release [47989257483](https://github.com/gr812b/Perch/actions/runs/47989257483).
@@ -12,15 +12,18 @@ Updated 2026-12-08. The gift and its infrastructure take precedence over experim
 ## 1. Infrastructure (next implementation milestone)
 - [ ] Pin supported Frigate, MQTT, YA-WAMF, BirdNET-Go and simulator versions; review advisories and licenses.
 - [x] Deploy isolated Frigate/go2rtc and MQTT on server using existing folder conventions; no public route. Config validation and service startup passed; see [lab runbook](FRIGATE_LAB.md).
-- [ ] Validate improved replay injector: licensed real clips, explicit manifest/timestamps, audio, empty/multi-bird/occlusion clips, controlled interruption/restart. Start with known cardinal and blue jay.
+- [x] Standalone virtual camera, original demo and one 30-minute annotated CHIRP source, selective range downloads, native media copy and profile switching verified. Controlled interruption/restart soak and other dataset acquisitions remain.
 - [x] Initial source/restream packet counts, indexed recording and historical clip retrieval with decodable A/V passed (25s interval; see EXPERIMENTS.md).
 - [ ] Verify audible browser playback, longer coverage, disconnect/recovery, restart persistence, recording independent of detection, retention and resources.
-- [ ] Connect YA-WAMF and BirdNET-Go; run end-to-end real inference and verify visual journal and separate acoustic output. Measure combined CPU/RAM/disk and recovery; investigate Intel iGPU decoding/OpenVINO without assuming compatibility.
+- [x] YA-WAMF connected to Frigate; actual CHIRP bird observations visible. No accuracy claim.
+- [ ] Connect independent BirdNET-Go; measure combined CPU/RAM/disk and recovery; investigate Intel iGPU decoding/OpenVINO without assuming compatibility.
 
 ## 2. Gift readiness
-- [ ] Inspect provider API and available data; decide adapter vs other integration based on evidence, not fork by default.
-- [ ] Implement Perch observation store/API and recipient-facing mobile-first nature journal; real live/clip playback, photos, search, species/history, favorites, notifications and statistics.
-- [ ] Implement authentication, media authorization, backups/restore and private administration; test unauthorized access, failure states and rollback before Caddy exposure.
+- [x] Inspected YA-WAMF OpenAPI and event/visit responses; chose read-only paginated adapter, not fork.
+- [x] First observation core code: SQLite, versioned provider evidence, owner labels, full-frame/clip access and protection, basic mobile journal, filters, live relay, capture counts, coverage. See [implementation/runbook](OBSERVATION_CORE.md).
+- [ ] Runtime acceptance and publication; true visit association, independent acoustic journal, species info and notifications remain.
+- [x] Owner authentication, protected media routes and backup/restore commands implemented; test suite added.
+- [ ] Run backend/frontend/Compose checks, actual server/browser/media denial, recovery and backup rehearsal before Caddy exposure.
 - [ ] Annotate public replay sequences and evaluate reference recognition and product acceptance criteria. Unknown labels and observation gaps explicit; no claim of field accuracy.
 - [ ] Rehearse recipient workflow, commissioning instructions and a soak test; make the gift useful even if research is suspended.
 
