@@ -49,6 +49,7 @@ class Observation(BaseModel):
     has_frame: bool
     has_clip: bool
     preserved_frame: bool = False
+    preserved_clip: bool = False
 
 
 def canonical(value):
@@ -99,6 +100,10 @@ class Store:
                     observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
                     requested_at REAL NOT NULL, captured_at REAL NOT NULL,
                     digest TEXT NOT NULL, media_type TEXT NOT NULL, data BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS clips (
+                    observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
+                    captured_at REAL NOT NULL, digest TEXT NOT NULL, data BLOB NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS sessions (
@@ -187,13 +192,13 @@ class Store:
         if favorite:
             where.append("favorite=1")
         with self.connect() as db:
-            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame FROM observations WHERE " + " AND ".join(where)
+            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE " + " AND ".join(where)
                               + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
             return [self.observation(row) for row in rows]
 
     def get(self, site, oid):
         with self.connect() as db:
-            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame FROM observations WHERE site=? AND id=? AND hidden=0",
+            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
             return self.observation(row) if row else None
 
@@ -215,7 +220,7 @@ class Store:
                            + " WHERE id=?", (*updates.values(), oid))
                 db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
                            (oid, time.time(), canonical(changes)))
-            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame FROM observations WHERE id=?", (oid,)).fetchone())
+            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE id=?", (oid,)).fetchone())
 
     def stats(self, site):
         with self.connect() as db:
@@ -233,11 +238,13 @@ class Store:
             rows = db.execute("SELECT captured_at,digest,payload FROM revisions WHERE observation_id=? ORDER BY captured_at",
                               (oid,)).fetchall()
             frame = db.execute("SELECT requested_at,captured_at,digest,media_type,length(data) AS bytes FROM frames WHERE observation_id=?", (oid,)).fetchone()
+            clip = db.execute("SELECT captured_at,digest,length(data) AS bytes FROM clips WHERE observation_id=?", (oid,)).fetchone()
             edits = db.execute("SELECT created_at,payload FROM annotations WHERE observation_id=? ORDER BY id",
                                (oid,)).fetchall()
             return {"revisions": [{**dict(r), "payload": json.loads(r["payload"])} for r in rows],
                     "annotations": [{**dict(r), "payload": json.loads(r["payload"])} for r in edits],
-                    "preserved_frame": dict(frame) if frame else None}
+                    "preserved_frame": dict(frame) if frame else None,
+                    "preserved_clip": dict(clip) if clip else None}
 
     def frame(self, oid):
         with self.connect() as db:
@@ -255,6 +262,35 @@ class Store:
                 raise ValueError("Frame preservation budget reached")
             db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",
                        (oid, requested_at, time.time(), digest, media_type, data))
+
+    def clip_info(self, oid):
+        with self.connect() as db:
+            row = db.execute("SELECT captured_at,digest,length(data) AS bytes FROM clips WHERE observation_id=?", (oid,)).fetchone()
+            return dict(row) if row else None
+
+    def preserve_clip(self, oid, data, budget):
+        digest = hashlib.sha256(data).hexdigest()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM clips WHERE observation_id=?", (oid,)).fetchone():
+                return
+            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM clips").fetchone()[0]
+            if used + len(data) > budget:
+                raise ValueError("Clip preservation budget reached")
+            db.execute("INSERT INTO clips VALUES (?,?,?,?)", (oid, time.time(), digest, data))
+
+    def clip_chunks(self, oid, start, count):
+        # StreamingResponse iterates synchronously in a thread pool; one private
+        # connection is used sequentially, never concurrently, across iterations.
+        with closing(sqlite3.connect(self.path, check_same_thread=False)) as db:
+            with db.blobopen("clips", "data", oid, readonly=True) as blob:
+                blob.seek(start)
+                while count:
+                    chunk = blob.read(min(count, 256 * 1024))
+                    if not chunk:
+                        raise RuntimeError("Preserved clip unexpectedly truncated")
+                    count -= len(chunk)
+                    yield chunk
 
     def session(self, token, auth_version, expires=None):
         key = hashlib.sha256(token.encode()).hexdigest()
