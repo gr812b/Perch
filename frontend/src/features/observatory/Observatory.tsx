@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { LivePlayer } from './LivePlayer';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 
@@ -38,6 +40,7 @@ export function Observatory() {
   const [correction, setCorrection] = useState('');
   const [note, setNote] = useState('');
   const [previewTime, setPreviewTime] = useState(Date.now());
+  const [showPreview, setShowPreview] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [clipError, setClipError] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -76,10 +79,10 @@ export function Observatory() {
   }, [session, refresh]);
 
   useEffect(() => {
-    if (session !== 'signed-in' || tab !== 'Live') return;
+    if (session !== 'signed-in' || tab !== 'Live' || !showPreview) return;
     const timer = window.setInterval(() => setPreviewTime(Date.now()), 3000);
     return () => window.clearInterval(timer);
-  }, [session, tab]);
+  }, [session, tab, showPreview]);
 
   const fetchCoverage = useCallback(async () => {
     const end = Date.now() / 1000;
@@ -93,7 +96,7 @@ export function Observatory() {
     if (session === 'signed-in' && tab === 'Today') void fetchCoverage();
   }, [session, tab, fetchCoverage]);
 
-  async function login(event: React.FormEvent) {
+  async function login(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
     try {
       const result = await api.POST('/api/session', { body: { password }, headers: mutation });
@@ -184,11 +187,13 @@ export function Observatory() {
         <small>{coverage ? coverage.gaps.length + ' gaps · rolling archive only' : 'Missing coverage is not zero birds'}</small></article></div>
       <p className="muted">Latest imported captures, not a count of individual birds or confirmed visits.</p>
     </section>}
-    {tab === 'Live' && <section><h2>Camera preview</h2>
-      <p className="muted">Refreshes every three seconds. This is a still-image preview, not continuous live video or audio.</p>
+    {tab === 'Live' && <section><h2>Live camera</h2>
+      <LivePlayer />
+      <button onClick={() => setShowPreview(x => !x)}>{showPreview ? 'Hide still preview' : 'Show still preview'}</button>
+      {showPreview && <><p className="muted">Fallback still-image preview, updated every three seconds; no sound.</p>
       <img className="live-frame" src={'/api/preview?t=' + previewTime} alt="Latest camera frame"
         onError={() => setPreviewFailed(true)} onLoad={() => setPreviewFailed(false)} />
-      {previewFailed && <p role="alert">Camera preview unavailable; retrying.</p>}
+      {previewFailed && <p role="alert">Camera preview unavailable; retrying.</p>}</>}
     </section>}
     {tab === 'Explore' && <section><h2>Species evidence</h2>
       <p className="muted">All imported captures at this site; repeated tracks and replay cycles are not independent visits.</p>
