@@ -53,34 +53,6 @@ services:
         tmpfs:
           size: 536870912
 
-  simulator:
-    image: bluenviron/mediamtx:1.22.1
-    profiles: [replay]
-    restart: unless-stopped
-    environment:
-      MTX_RTSPTRANSPORTS: tcp
-    mem_limit: 128m
-
-  publisher:
-    image: ghcr.io/gr812b/perch-analysis:sha-eca59a3b1aaa28e246b3953bd25b85bd07306181
-    profiles: [replay]
-    restart: unless-stopped
-    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
-    init: true
-    cpus: "1"
-    mem_limit: 256m
-    security_opt: [no-new-privileges:true]
-    entrypoint: ["ffmpeg"]
-    command: ["-nostdin", "-hide_banner", "-loglevel", "warning", "-re", "-stream_loop", "-1", "-i", "/data/replay/current/loop.mp4", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy", "-f", "rtsp", "-rtsp_transport", "tcp", "rtsp://simulator:8554/camera"]
-    depends_on: [simulator]
-    volumes:
-      - type: bind
-        source: ${PERCH_DATA_DIR:-../../data/perch}
-        target: /data
-        read_only: true
-        bind:
-          create_host_path: false
-
   tools:
     image: ghcr.io/gr812b/perch-analysis:sha-eca59a3b1aaa28e246b3953bd25b85bd07306181
     profiles: [tools]
