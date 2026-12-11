@@ -1,10 +1,10 @@
 """Authenticated observation API. Only known camera/record identifiers reach media upstreams."""
 import base64
 import binascii
-import math
 import io
-import zipfile
+import math
 import re
+import zipfile
 from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
