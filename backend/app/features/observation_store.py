@@ -226,6 +226,22 @@ class Store:
                               + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
             return [self.observation(row) for row in rows]
 
+    def journal_days(self, site, zone, species=None, favorite=False, unknown=False):
+        where, args = ["site=?", "hidden=0"], [site]
+        if species is not None:
+            where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END)=?")
+            args.append(species)
+        if unknown:
+            where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END) IS NULL")
+        if favorite:
+            where.append("favorite=1")
+        with self.connect() as db:
+            db.create_function("local_day", 1, lambda at: datetime.fromtimestamp(at, zone).date().isoformat(),
+                               deterministic=True)
+            rows = db.execute("SELECT local_day(observed_at) AS day, COUNT(*) AS captures FROM observations WHERE "
+                              + " AND ".join(where) + " GROUP BY day ORDER BY day DESC", args).fetchall()
+            return [dict(row) for row in rows]
+
     def get(self, site, oid):
         with self.connect() as db:
             row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE site=? AND id=? AND hidden=0",

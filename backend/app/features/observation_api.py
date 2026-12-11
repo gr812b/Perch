@@ -67,6 +67,24 @@ class JournalPage(BaseModel):
     next_before: int | None
 
 
+class JournalDay(BaseModel):
+    day: str
+    captures: int
+
+
+@router.get("/journal-days", dependencies=[Depends(auth)])
+def journal_days(request: Request, timezone: Annotated[str, Query(max_length=100)],
+                 species: str | None = None, favorite: bool = False, unknown: bool = False) -> list[JournalDay]:
+    if species and unknown:
+        raise HTTPException(400, "Choose species or unknown, not both")
+    try:
+        zone = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(400, "Invalid time zone") from exc
+    state = request.app.state
+    return state.store.journal_days(state.settings.site, zone, species, favorite, unknown)
+
+
 class Edit(BaseModel):
     species: str | None = Field(default=None, max_length=160)
     reset_species: bool = False

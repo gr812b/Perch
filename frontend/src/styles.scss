@@ -202,3 +202,22 @@ body { background: var(--paper); color: var(--ink); }
 .media-expanded-close { position:absolute; right:16px; top:16px; z-index:2; }
 .observation-media-stage:fullscreen .dialog-photo,.observation-media-stage:fullscreen .dialog-video,.gallery-viewer:fullscreen img,.media-expanded .dialog-photo,.media-expanded .dialog-video,.media-expanded img { max-height:100dvh; width:100%; height:100%; object-fit:contain; }
 @media(max-width:575px){.gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.gallery-tile-info{padding:8px;}}
+
+/* Unified recording viewer and image-first gallery. */
+.observation-media-stage .dialog-video { max-height:48vh; }
+.filmstrip-sampler { position:absolute; width:1px; height:1px; opacity:0; pointer-events:none; }
+.clip-loading { position:absolute; bottom:10px; left:10px; padding:5px 9px; border-radius:4px; background:#151619d9; }
+.timeline-event:not(.point) { min-width:1px; border-radius:1px; }
+.timeline-event.point { width:4px !important; min-width:4px; height:4px; margin-top:4px; border-radius:50%; }
+.gallery-grid { grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr)); gap:14px; }
+.gallery-photo-button img { aspect-ratio:16/10; object-fit:contain; }
+.gallery-tile-info { padding:6px 9px; display:flex; align-items:baseline; justify-content:space-between; gap:8px; }
+.gallery-tile-info .mantine-Text-root:first-child { font-size:12px; font-weight:500; min-width:0; }
+.gallery-tile-info .mantine-Text-root:last-child { font-size:10px; flex-shrink:0; }
+@media(max-width:575px){.gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.gallery-tile-info{display:block;padding:5px 7px;}}
+
+.observation-day { margin:0 0 8px; }
+.observation-day-heading { display:flex; align-items:center; gap:10px; width:100%; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:inherit; text-align:left; padding:11px 13px; cursor:pointer; }
+.observation-day-heading:hover { border-color:#65716e; }
+.observation-day-heading[aria-expanded=true] { margin-bottom:7px; }
+.observation-day-heading:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
