@@ -1,0 +1,50 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MantineProvider } from '@mantine/core';
+import { afterEach, expect, test, vi } from 'vitest';
+import { api } from '../../api/client';
+import { ObservationsPage } from './ObservationsPage';
+import { StatisticsPage, timelineLanes } from './StatisticsPage';
+import { ObservationDialog } from './ObservationDialog';
+import type { Observation } from './ObservationMedia';
+
+vi.mock('../../api/client', () => ({api:{GET:vi.fn(),PATCH:vi.fn()}}));
+const get=vi.mocked(api.GET);
+const patch=vi.mocked(api.PATCH);
+const bird:Observation={id:7,site:'lab',provider:'test',source_id:'7',camera:'backyard',event_id:'123-abc',
+  observed_at:1234,start:1230,end:1240,provider_species:'Jay',species:'Jay',species_score:.8,detection_score:.9,model:'test',
+  favorite:false,corrected:false,note:'',has_frame:true,has_clip:false,preserved_frame:false,preserved_clip:false,title:'Morning jay',photo_version:'photo-digest'};
+afterEach(()=>{cleanup();get.mockReset();patch.mockReset();});
+
+test('chronological rows use the chosen thumbnail and open the selected observation',async()=>{
+  get.mockImplementation(async (path)=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:{items:[bird],next_before:null},response:new Response()} as never));
+  const open=vi.fn();
+  render(<MantineProvider><ObservationsPage initialFavorites={false} onOpen={open} onUnauthorized={vi.fn()} revision={0}/></MantineProvider>);
+  const row=await screen.findByRole('button',{name:/Morning jay/});
+  expect(row.querySelector('img')?.getAttribute('src')).toContain('/photo?thumbnail=true');
+  fireEvent.click(row);
+  expect(open).toHaveBeenCalledWith(bird);
+});
+
+test('overlapping tracks are clickable in distinct lanes',async()=>{
+  const events=[{id:7,title:'Morning jay',species:'Jay',observed_at:1234,start:1230,end:1240},{id:8,title:null,species:'Jay',observed_at:1235,start:1232,end:1245}];
+  expect(timelineLanes(events,0,86400)[0].lanes).toBe(2);
+  get.mockResolvedValue({data:{start:0,end:86400,timeline:events,truncated:false,days:[{day:'1970-01-01',counts:Array(24).fill(1)}],profiles:[{species:'Jay',counts:Array(24).fill(1)}]},response:new Response()} as never);
+  const open=vi.fn();
+  render(<MantineProvider><StatisticsPage onOpen={open} onUnauthorized={vi.fn()} revision={0}/></MantineProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:/Open Morning jay at/}));
+  expect(open).toHaveBeenCalledWith(7);
+});
+
+test('shared viewer opens photo first and can edit title without editing species',async()=>{
+  const changed=vi.fn();
+  patch.mockResolvedValue({data:{...bird,title:'Breakfast'},response:new Response()} as never);
+  render(<MantineProvider><ObservationDialog item={bird} onClose={vi.fn()} onChanged={changed} onUnauthorized={vi.fn()}/></MantineProvider>);
+  expect(await screen.findByAltText('Morning jay')).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Favorite'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Edit title'}));
+  fireEvent.change(screen.getByRole('textbox',{name:'Observation title'}),{target:{value:'Breakfast'}});
+  fireEvent.click(screen.getByRole('button',{name:'Save title'}));
+  await screen.findByRole('button',{name:'Edit title'});
+  expect(patch).toHaveBeenCalledWith('/api/journal/{oid}',expect.objectContaining({body:{reset_species:false,title:'Breakfast'}}));
+  expect(changed).toHaveBeenCalledWith({...bird,title:'Breakfast'});
+});
