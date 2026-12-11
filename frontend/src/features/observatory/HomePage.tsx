@@ -31,7 +31,7 @@ function Photo({ item }: { item: Observation }) {
   const [failed, setFailed] = useState(false);
   return <div className="home-photo">
     {failed || !(item.has_frame || item.preserved_frame) ? <div className="home-photo-missing"><IconPhoto size={22} stroke={1.5}/><Text size="xs" c="dimmed">Frame unavailable</Text></div>
-      : <img src={'/api/journal/' + item.id + '/frame'} alt={item.species ?? 'Unidentified bird'} loading="lazy" onError={() => setFailed(true)} />}
+      : <img src={'/api/journal/' + item.id + (item.preserved_frame ? '/frame' : '/snapshot?height=360&bbox=false')} alt={item.species ?? 'Unidentified bird'} loading="lazy" fetchPriority="low" onError={() => setFailed(true)} />}
     {item.favorite && <span className="home-photo-star"><IconStar size={15} fill="currentColor"/></span>}
     {(item.has_clip || item.preserved_clip) && <span className="home-photo-video"><IconVideo size={15}/></span>}
   </div>;
@@ -56,9 +56,9 @@ function Photos({ title, rows, loaded, failed, onOpen, onBrowse, favorites = fal
   </section>;
 }
 
-export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, replay }: {
+export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision }: {
   layout: HomeLayout; onOpen: (item: Observation) => void; onBrowse: (favorites: boolean) => void;
-  onUnauthorized: () => void; revision: number; replay: boolean;
+  onUnauthorized: () => void; revision: number;
 }) {
   const [range, setRange] = useState<Range>('24h');
   const [summary, setSummary] = useState<Summary>();
@@ -98,7 +98,6 @@ export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, r
     {failed && <Text role="alert" c="red" size="sm" mb="md">Observation summary unavailable. Try refreshing.{summary ? ' Showing last successful results.' : ''}</Text>}
     <div className={'home-grid home-layout-' + layout}>
       <section className="home-camera">
-        <Group justify="space-between" mb="sm"><Title order={3} size="h4">Camera</Title>{replay && <Text size="xs" c="dimmed">Research replay</Text>}</Group>
         <LivePlayer/>
       </section>
       <section className="home-summary">
@@ -108,7 +107,7 @@ export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, r
             ['Captures', summary?.captures], ['Species', summary?.species], ['Favorites', summary?.favorites],
           ] as const).map(([label,value]) => <Stack key={label} gap={4}><Text size="xs" c="dimmed">{label}</Text>
             {value === undefined ? failed ? <Text c="dimmed">Unavailable</Text> : <Skeleton height={28} width={48}/> : <Text className="home-number" fw={600}>{value.toLocaleString()}</Text>}</Stack>)}</div>
-          <Text size="xs" c="dimmed" mt="sm">Imported captures, not individual birds. Unknown species excluded from species count.</Text>
+
         </Paper>
         <Paper withBorder radius="sm" p="md" mt="md">
           <Group justify="space-between" mb="xs"><Text fw={500} size="sm">Activity</Text><Text size="xs" c="dimmed">Captures</Text></Group>

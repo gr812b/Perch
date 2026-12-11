@@ -79,13 +79,15 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
     monkeypatch.setenv("PERCH_OWNER_PASSWORD_HASH", password_hash("owner-only"))
     monkeypatch.setenv("PERCH_COOKIE_SECURE", "false")
     monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "")
+    monkeypatch.setenv("PERCH_FRIGATE_URL", "http://frigate:5000")
     monkeypatch.setenv("PERCH_SITE", "lab")
     monkeypatch.setenv("PERCH_CAMERA", "backyard")
     headers = {"X-Perch-Request": "1"}
     with TestClient(app) as client:
         store = app.state.store
         item = Capture(site="lab", provider="test", source_id="1", camera="backyard",
-                       observed_at=time.time(), provider_species="Jay")
+                       observed_at=time.time(), provider_species="Jay",
+                       event_id="1796880251.224623-jv0gwf")
         oid = store.ingest(item, {"source": "synthetic fixture"})
         store.preserve(oid, item.observed_at, "image/jpeg", b"frame", 100)
         store.preserve_clip(oid, b"0123456789", 100)
@@ -93,6 +95,7 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         window = {"start": item.observed_at - 10, "end": item.observed_at + 10, "buckets": 4}
         assert client.get("/api/home", params=window).status_code == 401
         assert client.get(f"/api/journal/{oid}/frame").status_code == 401
+        assert client.get(f"/api/journal/{oid}/snapshot").status_code == 401
         assert client.get(f"/api/journal/{oid}/clip").status_code == 401
         assert client.post("/api/session", json={"password": "owner-only"}).status_code == 403
         assert client.post("/api/session", headers=headers, json={"password": "wrong"}).status_code == 401
@@ -112,6 +115,20 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert sum(data["activity"]) == 1 and len(data["activity"]) == 4
         assert data["recent"][0]["id"] == data["saved"][0]["id"] == oid
         assert client.get("/api/home", params={"start": 0, "end": 99999999}).status_code == 400
+        def snapshot_response(request):
+            assert request.url.path == "/api/events/1796880251.224623-jv0gwf/snapshot.jpg"
+            assert dict(request.url.params) == {
+                "bbox": "1", "crop": "0", "timestamp": "0", "height": "360", "quality": "85",
+            }
+            return httpx.Response(200, headers={"Content-Type": "image/jpeg"},
+                                  stream=httpx.ByteStream(b"tracked snapshot"))
+
+        app.state.upstream.client.close()
+        app.state.upstream.client = httpx.Client(transport=httpx.MockTransport(snapshot_response))
+        snapshot = client.get(f"/api/journal/{oid}/snapshot", params={"height": 360})
+        assert snapshot.status_code == 200 and snapshot.content == b"tracked snapshot"
+        assert client.get(f"/api/journal/{oid}/snapshot", params={"height": 9999}).status_code == 422
+        assert client.get("/api/journal/99999/snapshot").status_code == 404
         frame = client.get(f"/api/journal/{oid}/frame")
         assert frame.content == b"frame" and frame.headers["cache-control"] == "no-store"
         clip = client.get(f"/api/journal/{oid}/clip", headers={"Range": "bytes=2-5"})

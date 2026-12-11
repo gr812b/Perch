@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Group, Text } from '@mantine/core';
+import { Button, Group, Text, Title } from '@mantine/core';
 
 type Connection = 'connecting' | 'live' | 'reconnecting' | 'unavailable';
 
@@ -33,6 +33,8 @@ export function LivePlayer() {
       let failed = false;
       let watchdog = window.setTimeout(() => fail(), 20000);
       let lastPacket = Date.now();
+      let firstBuffered = true;
+      const started = performance.now();
       const heartbeat = window.setInterval(() => {
         if (Date.now() - lastPacket > 20000) fail();
       }, 5000);
@@ -43,6 +45,7 @@ export function LivePlayer() {
         ws?.close();
         queue = [];
         video.pause();
+        video.playbackRate = 1;
         video.removeAttribute('src');
         video.load();
         URL.revokeObjectURL(object);
@@ -62,7 +65,16 @@ export function LivePlayer() {
           if (buffer.buffered.length) {
             const end = buffer.buffered.end(buffer.buffered.length - 1);
             const start = buffer.buffered.start(0);
-            if (!video.paused && end - video.currentTime > 8) video.currentTime = Math.max(start, end - 2);
+            if (firstBuffered) {
+              firstBuffered = false;
+              // An fMP4 stream can start on a nonzero media timeline.
+              if (video.currentTime < start || video.currentTime >= end) video.currentTime = start;
+              void video.play().catch(() => {});
+            } else if (!video.paused && !video.seeking) {
+              const lag = end - video.currentTime;
+              if (lag > 4) video.currentTime = Math.max(start, end - 1);
+              video.playbackRate = lag > 1.8 ? 1.05 : 1;
+            }
             // Keep a bounded rolling browser buffer, including if the viewer pauses.
             if (end - start > 60) { buffer.remove(start, end - 30); return; }
           }
@@ -98,6 +110,7 @@ export function LivePlayer() {
       }, { once: true });
       video.src = object;
       video.onplaying = () => {
+        console.debug('Perch camera playing', Math.round(performance.now() - started), 'ms since connection attempt');
         clearTimeout(watchdog);
         retries = 0;
         setConnection('live');
@@ -116,13 +129,16 @@ export function LivePlayer() {
     };
   }, [attempt]);
   return <div className="live-player">
-    <video className="live-frame" ref={ref} controls autoPlay muted playsInline aria-label="Live camera video" />
-    <Group justify="space-between" mt="xs" align="center">
-    <Text size="xs" c="dimmed" role="status">{connection === 'live' ? 'Live · unmute for sound' :
-      connection === 'connecting' ? 'Connecting to camera…' :
-      connection === 'reconnecting' ? 'Camera disconnected; reconnecting…' :
-      'Live video unavailable in this browser or the camera is offline.'}</Text>
-    {connection === 'unavailable' && <Button size="compact-xs" variant="subtle" onClick={() => retry(x => x + 1)}>Retry</Button>}
+    <Group justify="space-between" mb="sm" wrap="nowrap">
+      <Title order={3} size="h4">Camera</Title>
+      <Group gap="xs">
+        <Text size="xs" c={connection === 'live' ? 'red.4' : 'dimmed'} role="status" className="camera-status">
+          <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
+          {connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : connection === 'reconnecting' ? 'Reconnecting' : 'Offline'}
+        </Text>
+        {connection === 'unavailable' && <Button size="compact-xs" variant="subtle" onClick={() => retry(x => x + 1)}>Retry</Button>}
+      </Group>
     </Group>
+    <video className="live-frame" ref={ref} controls autoPlay muted playsInline poster="/api/preview" aria-label="Live camera video" />
   </div>;
 }

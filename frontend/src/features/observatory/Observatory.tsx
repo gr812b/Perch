@@ -1,15 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { LivePlayer } from './LivePlayer';
-import { AppShell, Burger, Button, Group, Modal, NavLink, Radio, Stack, Text, Title } from '@mantine/core';
-import { IconHome, IconVideo, IconPhoto, IconChartBar, IconLogout, IconFeather } from '@tabler/icons-react';
+import { AppShell, Burger, Button, Group, Modal, NavLink, Radio, SegmentedControl, Stack, Text, Title } from '@mantine/core';
+import { IconHome, IconPhoto, IconChartBar, IconLogout, IconFeather } from '@tabler/icons-react';
 import { useLocalStorage } from '@mantine/hooks';
 import { HomePage, layoutOptions, type HomeLayout } from './HomePage';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 
 type Observation = components['schemas']['Observation'];
-type Status = components['schemas']['Status'];
 type Count = components['schemas']['Count'];
 type Edit = components['schemas']['Edit'];
 const mutation = { 'X-Perch-Request': '1' };
@@ -30,7 +28,7 @@ export function Observatory() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<'Today' | 'Live' | 'Journal' | 'Explore'>('Today');
+  const [tab, setTab] = useState<'Today' | 'Journal' | 'Explore'>('Today');
   const [layout, setLayout] = useLocalStorage<HomeLayout>({ key: 'perch-home-layout', defaultValue: 'split' });
   const [navOpen, setNavOpen] = useState(false);
   const [homeRevision, setHomeRevision] = useState(0);
@@ -40,15 +38,13 @@ export function Observatory() {
   const [species, setSpecies] = useState('');
   const [day, setDay] = useState('');
   const [favorites, setFavorites] = useState(false);
-  const [status, setStatus] = useState<Status>();
   const [counts, setCounts] = useState<Count[]>([]);
   const [selected, setSelected] = useState<Observation>();
   const [correction, setCorrection] = useState('');
   const [note, setNote] = useState('');
-  const [previewTime, setPreviewTime] = useState(Date.now());
-  const [showPreview, setShowPreview] = useState(false);
-  const [previewFailed, setPreviewFailed] = useState(false);
   const [clipError, setClipError] = useState(false);
+  const [mediaView, setMediaView] = useState<'tracked' | 'original'>('tracked');
+  const [snapshotError, setSnapshotError] = useState(false);
   const [loaded, setLoaded] = useState(false);
 
   const checkSession = useCallback(async () => {
@@ -74,15 +70,14 @@ export function Observatory() {
 
   const refresh = useCallback(async () => {
     try {
-      const [journal, state, totals] = await Promise.all([
+      const [journal, totals] = await Promise.all([
         api.GET('/api/journal', { params: { query: { limit: 24, ...journalFilters() } } }),
-        api.GET('/api/status'), api.GET('/api/counts'),
+        api.GET('/api/counts'),
       ]);
       if (journal.response.status === 401) { setSession('signed-out'); return; }
-      if (!journal.data || !state.data || !totals.data) throw new Error('Journal unavailable');
+      if (!journal.data || !totals.data) throw new Error('Journal unavailable');
       setItems(journal.data.items);
       setCursor(journal.data.next_before ?? null);
-      setStatus(state.data);
       setCounts(totals.data);
       setLoaded(true);
       setError('');
@@ -97,11 +92,6 @@ export function Observatory() {
     return () => { if (timer !== undefined) window.clearInterval(timer); };
   }, [session, refresh, tab]);
 
-  useEffect(() => {
-    if (session !== 'signed-in' || tab !== 'Live' || !showPreview) return;
-    const timer = window.setInterval(() => setPreviewTime(Date.now()), 3000);
-    return () => window.clearInterval(timer);
-  }, [session, tab, showPreview]);
 
 
   async function login(event: FormEvent) {
@@ -119,7 +109,7 @@ export function Observatory() {
       const result = await api.DELETE('/api/session', { headers: mutation });
       if (!result.data) throw new Error();
       setSession('signed-out'); setItems([]); setCounts([]); setSelected(undefined);
-      setStatus(undefined); setLoaded(false);
+      setLoaded(false);
     } catch { setError('Sign-out failed. Try again.'); }
   }
 
@@ -139,7 +129,7 @@ export function Observatory() {
   }
 
   function select(item: Observation) {
-    setSelected(item); setCorrection(item.species ?? ''); setNote(item.note); setClipError(false);
+    setSelected(item); setCorrection(item.species ?? ''); setNote(item.note); setClipError(false); setSnapshotError(false); setMediaView('tracked');
   }
 
   async function save(changes: Partial<Edit>) {
@@ -196,30 +186,30 @@ export function Observatory() {
   const observationDetail = selected && <section className="detail" aria-label="Observation details">
       <div className="section-title"><h2>{selected.species ?? 'Unknown bird'}</h2>
       <button onClick={() => setSelected(undefined)}>Close</button></div>
-      <Frame key={selected.id} item={selected} />
       <p>{date(selected.observed_at)} · {duration(selected)}</p>
-      <p className="muted">Full recording frame at requested observation time, not necessarily the classifier input.</p>
-      <p>Provider: {selected.provider_species ?? 'Unknown'} · model {selected.model ?? 'unreported'}<br/>
+      {(selected.has_clip || selected.preserved_clip) && <><video key={selected.id} controls playsInline preload="auto" src={'/api/journal/' + selected.id + '/clip'} onError={() => setClipError(true)} />{clipError && <p role="alert">Clip unavailable.</p>}</>}
+      <Group justify="space-between" mt="md" mb="xs"><Text fw={500}>Photo</Text><SegmentedControl size="xs" value={mediaView} onChange={v => setMediaView(v as 'tracked' | 'original')} data={[{value:'tracked',label:'Tracked bird'},{value:'original',label:'Full frame'}]}/></Group>
+      {mediaView === 'tracked' && !snapshotError
+        ? <img key={selected.id} className="bird-frame" src={'/api/journal/' + selected.id + '/snapshot?height=720&bbox=true'} alt="Tracked bird snapshot with bounding box" onError={() => setSnapshotError(true)}/>
+        : <>{mediaView === 'tracked' && <Text size="xs" c="dimmed" mb="xs">Tracking snapshot unavailable</Text>}<Frame key={selected.id + ':' + selected.preserved_frame} item={selected}/></>}
+      <details className="observation-evidence"><summary>Detection details</summary><p>Provider: {selected.provider_species ?? 'Unknown'} · model {selected.model ?? 'unreported'}<br/>
       Species score: {selected.species_score == null ? 'unreported' : Math.round(selected.species_score * 100) + '%'} ·
-      detection score: {selected.detection_score == null ? 'unreported' : Math.round(selected.detection_score * 100) + '%'}</p>
-      {(selected.has_clip || selected.preserved_clip) && <><video key={selected.id} controls preload="none" src={'/api/journal/' + selected.id + '/clip'}
-        onError={() => setClipError(true)} />{clipError && <p role="alert">Clip unavailable or expired.</p>}</>}
+      detection score: {selected.detection_score == null ? 'unreported' : Math.round(selected.detection_score * 100) + '%'}</p></details>
       <div className="filters"><button disabled={busy} onClick={() => void save({ favorite: !selected.favorite })}>
         {selected.favorite ? 'Remove favorite' : 'Favorite'}</button>
-        <button disabled={busy || selected.preserved_frame} onClick={() => void preserve()}>
+        <button title="Keep the original photo after recording expiry" disabled={busy || selected.preserved_frame} onClick={() => void preserve()}>
           {selected.preserved_frame ? 'Full frame preserved' : 'Preserve full frame'}</button>
-        <button disabled={busy || selected.preserved_clip || selected.end == null || !selected.has_clip} onClick={() => void preserveClip()}>{selected.preserved_clip ? 'Clip preserved' : 'Keep video clip'}</button></div>
+        <button title="Keep the video after recording expiry" disabled={busy || selected.preserved_clip || selected.end == null || !selected.has_clip} onClick={() => void preserveClip()}>{selected.preserved_clip ? 'Clip preserved' : 'Keep video clip'}</button></div>
       <label>Correct species (leave blank for unknown)<input value={correction}
         onChange={e => setCorrection(e.target.value)} maxLength={160} /></label>
       <div className="filters"><button disabled={busy} onClick={() => void save({ species: correction.trim() || null })}>Save correction</button>
         {selected.corrected && <button disabled={busy} onClick={() => void save({ reset_species: true })}>Use provider result</button>}</div>
       <label>Notes<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} /></label>
       <button disabled={busy} onClick={() => void save({ note })}>Save note</button>
-      <p className="muted">Favorites and notes persist independently of recording retention. Use Keep video clip to protect a clip from recorder expiry.</p>
+
     </section>;
   const navItems = [
     { tab: 'Today', label: 'Home', icon: IconHome },
-    { tab: 'Live', label: 'Live', icon: IconVideo },
     { tab: 'Journal', label: 'Journal', icon: IconPhoto },
     { tab: 'Explore', label: 'Statistics', icon: IconChartBar },
   ] as const;
@@ -236,22 +226,13 @@ export function Observatory() {
         </Radio.Group>
       </AppShell.Section>
       <AppShell.Section>
-        {status?.site.startsWith('lab') && <Text size="xs" c="dimmed" mb="sm">Private research replay</Text>}
         <Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={() => void logout()}>Sign out</Button>
       </AppShell.Section>
     </AppShell.Navbar>
     <AppShell.Main>
       {error && <Text role="alert" c="red" mb="md">{error}</Text>}
-      {tab === 'Today' && <HomePage layout={layout} onOpen={select} onBrowse={favorite => {setFavorites(favorite);setSpecies('');setDay('');setTab('Journal');setSelected(undefined);}} onUnauthorized={unauthorized} revision={homeRevision} replay={!!status?.site.startsWith('lab')}/>}
+      {tab === 'Today' && <HomePage layout={layout} onOpen={select} onBrowse={favorite => {setFavorites(favorite);setSpecies('');setDay('');setTab('Journal');setSelected(undefined);}} onUnauthorized={unauthorized} revision={homeRevision}/>}
       <div className="perch-shell legacy-content">
-    {tab === 'Live' && <section><h2>Live camera</h2>
-      <LivePlayer />
-      <button onClick={() => setShowPreview(x => !x)}>{showPreview ? 'Hide still preview' : 'Show still preview'}</button>
-      {showPreview && <><p className="muted">Fallback still-image preview, updated every three seconds; no sound.</p>
-      <img className="live-frame" src={'/api/preview?t=' + previewTime} alt="Latest camera frame"
-        onError={() => setPreviewFailed(true)} onLoad={() => setPreviewFailed(false)} />
-      {previewFailed && <p role="alert">Camera preview unavailable; retrying.</p>}</>}
-    </section>}
     {tab === 'Explore' && <section><h2>Species evidence</h2>
       <p className="muted">All imported captures at this site; repeated tracks and replay cycles are not independent visits.</p>
       <div className="species-list">{counts.map(c => <button key={c.species ?? 'unknown'}
