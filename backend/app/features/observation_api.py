@@ -2,9 +2,11 @@
 import base64
 import binascii
 import math
+import io
+import zipfile
 import re
 from contextlib import closing
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -128,6 +130,37 @@ class ChosenPhoto(BaseModel):
     clip_offset: float = Field(ge=0, le=86400, allow_inf_nan=False)
     jpeg: str = Field(min_length=4, max_length=850000)
     thumbnail: str = Field(min_length=4, max_length=100000)
+
+
+class GalleryPhoto(BaseModel):
+    id: int
+    observation_id: int
+    digest: str
+    source_key: str
+    clip_offset: float | None
+    saved_at: float
+    media_type: str
+    bytes: int
+    observed_at: float
+    title: str | None
+    species: str | None
+
+
+class GalleryPage(BaseModel):
+    items: list[GalleryPhoto]
+    next_before: int | None
+
+
+class GallerySave(BaseModel):
+    source: str = Field(pattern="^(clip|chosen|original|snapshot)$")
+    clip_offset: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
+    jpeg: str | None = Field(default=None, max_length=5600000)
+    thumbnail: str = Field(min_length=4, max_length=100000)
+    version: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+
+
+class GalleryExport(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=20)
 
 
 class Coverage(BaseModel):
@@ -407,6 +440,123 @@ def snapshot(oid: int, request: Request,
         except (httpx.HTTPError, ValueError) as exc:
             raise HTTPException(502, "Thumbnail unavailable") from exc
     return relay(request, path, {"image/jpeg"})
+
+
+def jpeg_bytes(value, cap):
+    try:
+        data = base64.b64decode(value, validate=True)
+        if len(data) > cap or not data.startswith(b"\xff\xd8\xff") or not data.endswith(b"\xff\xd9"):
+            raise ValueError("Invalid JPEG")
+        return data
+    except (TypeError, ValueError, binascii.Error) as exc:
+        raise HTTPException(400, "Invalid or oversized JPEG") from exc
+
+
+@router.get("/gallery", dependencies=[Depends(auth)])
+def gallery(request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 48,
+            before: int | None = None, observation_id: int | None = None,
+            species: str | None = None) -> GalleryPage:
+    state = request.app.state
+    rows = state.store.gallery_list(state.settings.site, limit+1, before, observation_id, species)
+    return GalleryPage(items=rows[:limit], next_before=rows[limit-1]["id"] if len(rows)>limit else None)
+
+
+@router.post("/journal/{oid}/gallery", dependencies=[Depends(mutation)])
+def gallery_save(oid: int, body: GallerySave, request: Request) -> GalleryPhoto:
+    item = get_observation(request, oid)
+    state = request.app.state
+    thumbnail = jpeg_bytes(body.thumbnail, 70000)
+    offset = None
+    if body.source == "clip":
+        if body.clip_offset is None or not (item.has_clip or item.preserved_clip):
+            raise HTTPException(409, "No linked clip frame")
+        offset = body.clip_offset
+        data = jpeg_bytes(body.jpeg, 4 * 1024**2)
+        mime = "image/jpeg"
+        source_key = f"clip:{round(offset * 1000)}"
+    elif body.source == "chosen":
+        if not item.photo_version or body.version != item.photo_version:
+            raise HTTPException(409, "Chosen photograph changed")
+        data = state.store.chosen_photo(oid)
+        if data is None:
+            raise HTTPException(404, "Photograph unavailable")
+        mime = "image/jpeg"
+        source_key = "chosen:" + item.photo_version
+    elif body.source == "original":
+        cached = state.store.frame(oid)
+        mime, data = (cached["media_type"], cached["data"]) if cached else frame_data(request, item)
+        source_key = "original"
+    else:
+        # Keep a clean recorder snapshot at its available native resolution.
+        # Do not save the detection overlay.
+        if item.camera != state.settings.camera:
+            raise HTTPException(404, "Camera unavailable")
+        configured(request)
+        path = event_media_path(item, "snapshot.jpg") + "?bbox=0&crop=0&timestamp=0&quality=95"
+        try:
+            with closing(state.upstream.media(path)) as response:
+                response.raise_for_status()
+                mime = response.headers.get("content-type", "").split(";")[0]
+                if mime != "image/jpeg":
+                    raise ValueError("Unexpected image format")
+                buffer = bytearray()
+                for chunk in response.iter_bytes():
+                    buffer.extend(chunk)
+                    if len(buffer) > 16 * 1024**2:
+                        raise ValueError("Snapshot too large")
+                data = bytes(buffer)
+                if not data:
+                    raise ValueError("Empty snapshot")
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(404 if exc.response.status_code == 404 else 502, "Photo unavailable") from exc
+        except (ValueError, httpx.HTTPError) as exc:
+            raise HTTPException(502, "Photo unavailable") from exc
+        source_key = "snapshot"
+    try:
+        return GalleryPhoto.model_validate(state.store.gallery_save(
+            state.settings.site, oid, source_key, offset, mime, data, thumbnail, state.settings.frame_budget))
+    except LookupError as exc:
+        raise HTTPException(404, "Observation unavailable") from exc
+    except ValueError as exc:
+        raise HTTPException(507, str(exc)) from exc
+
+
+@router.get("/gallery/{pid}/image", dependencies=[Depends(auth)], response_class=Response)
+def gallery_image(pid: int, request: Request, thumbnail: bool = False):
+    state = request.app.state
+    photo = state.store.gallery_media(state.settings.site, pid, thumbnail)
+    if photo is None:
+        raise HTTPException(404, "Photograph not found")
+    return Response(photo["data"], media_type="image/jpeg" if thumbnail else photo["media_type"])
+
+
+@router.delete("/gallery/{pid}", dependencies=[Depends(mutation)], status_code=204)
+def gallery_remove(pid: int, request: Request):
+    state = request.app.state
+    if not state.store.gallery_remove(state.settings.site, pid):
+        raise HTTPException(404, "Photograph not found")
+    return Response(status_code=204)
+
+
+@router.post("/gallery/export", dependencies=[Depends(mutation)], response_class=Response)
+def gallery_export(body: GalleryExport, request: Request):
+    state = request.app.state
+    ids = list(dict.fromkeys(body.ids))
+    output = io.BytesIO()
+    total = 0
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
+        for pid in ids:
+            photo = state.store.gallery_media(state.settings.site, pid)
+            if photo is None:
+                raise HTTPException(404, "Photograph not found")
+            total += len(photo["data"])
+            if total > 64 * 1024**2:
+                raise HTTPException(413, "Select fewer photographs (64 MiB per export)")
+            extension = "png" if photo["media_type"] == "image/png" else "jpg"
+            archive.writestr(f"Perch-{pid}.{extension}", photo["data"])
+    stamp = datetime.now(UTC).date().isoformat()
+    return Response(output.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="Perch-{stamp}.zip"'})
 
 
 def byte_range(value, size):
