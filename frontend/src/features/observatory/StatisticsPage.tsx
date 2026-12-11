@@ -32,7 +32,7 @@ export function timelineLanes(events: Event[], start: number, end:number) {
       return {event,a,b,hasInterval};
     }).sort((a,b)=>a.a-b.a).map(entry=>{
       // Minimum clickable width may overlap visually even for instantaneous points.
-      const finish = Math.max(entry.b,entry.a+(end-start)*0.004);
+      const finish = Math.max(entry.b,entry.a+(end-start)*0.001);
       let lane = lanes.findIndex(x=>x<=entry.a);
       if(lane<0)lane=lanes.length;
       lanes[lane]=finish;
@@ -62,7 +62,7 @@ function Timeline({data,onOpen}: {data: Statistics;onOpen:(id:number)=>void}) {
   },[data]);
   const peak=Math.max(1,...overview);
   return <Paper withBorder radius="sm" p="lg" className="stats-panel">
-    <Group justify="space-between" mb="md"><Title order={2} size="h4">Species timeline</Title><Text size="xs" c="dimmed">{count.toLocaleString()} tracked observations</Text></Group>
+    <Group justify="space-between" mb="md"><Title order={2} size="h4">Species timeline</Title><Text size="xs" c="dimmed">{count.toLocaleString()} observations</Text></Group>
     <div className="timeline-zoom">
       <Group justify="space-between" gap="xs" mb={5}>
         <Text size="sm" fw={500}>{label(window[0])} – {label(window[1])}</Text>
@@ -82,10 +82,10 @@ function Timeline({data,onOpen}: {data: Statistics;onOpen:(id:number)=>void}) {
           <div className="timeline-track" style={{height:Math.max(34,row.lanes*17+12)}}>
             {ticks.map(t=><span className="timeline-gridline" key={t.position} style={{left:t.position+'%'}}/>)}
             {row.entries.map(({event,a,b,lane,hasInterval})=>{
-              const left=Math.min(99.6,(a-start)/span*100);
+              const left=Math.min(99.95,(a-start)/span*100);
               return <button key={event.id} className={'timeline-event '+(hasInterval?'':'point')}
-                style={{left:left+'%',width:Math.min(100-left,Math.max(0.4,(b-a)/span*100))+'%',top:6+lane*17,background:row.color}}
-                title={(event.title||row.species)+' · '+time(a)+(hasInterval?' – '+time(b):'')}
+                style={{left:left+'%',width:Math.min(100-left,Math.max(0.001,(b-a)/span*100))+'%',top:6+lane*17,background:row.color}}
+                title={(event.title||row.species)+' · '+time(a)+(hasInterval?' – '+time(b)+' · '+Math.round(event.end!-event.start!)+'s tracked':' · Duration unavailable')}
                 aria-label={'Open '+(event.title||row.species)+' at '+time(a)} onClick={()=>onOpen(event.id)}/>;
             })}
           </div>
@@ -93,6 +93,7 @@ function Timeline({data,onOpen}: {data: Statistics;onOpen:(id:number)=>void}) {
         <div className="timeline-row"><span/><div className="timeline-axis">{ticks.map(t=><span key={t.position} style={{left:t.position+'%'}}>{t.label}</span>)}</div></div>
       </div>
     </div>}
+    {rows.some(row=>row.entries.some(e=>!e.hasInterval))&&<Text size="xs" c="dimmed" mt="xs">Dots indicate observations without a recorded duration.</Text>}
     {data.truncated&&<Text size="xs" c="orange" mt="sm">Timeline limited to the first 5,000 observations on this day.</Text>}
   </Paper>;
 }
