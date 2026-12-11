@@ -2,9 +2,11 @@
 import asyncio
 import json
 import re
-from urllib.parse import quote, urlsplit
+import time
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
@@ -86,3 +88,118 @@ async def live(socket: WebSocket):
                 await socket.close(code=code)
             except (RuntimeError, WebSocketDisconnect, OSError):
                 pass
+
+
+# Only session identifiers issued by the configured camera may be relayed.
+# go2rtc expires idle HLS consumers itself; this registry is also time/count bounded.
+HLS_FILES = {"playlist.m3u8": "application/vnd.apple.mpegurl", "init.mp4": "video/mp4",
+             "segment.m4s": "video/iso.segment", "segment.ts": "video/mp2t"}
+
+
+def live_hls_uri(value, sid=None):
+    uri = urlsplit(value)
+    filename = uri.path.removeprefix("hls/")
+    query = parse_qs(uri.query, strict_parsing=True)
+    if (uri.scheme or uri.netloc or uri.fragment or filename not in HLS_FILES
+            or not set(query) <= {"id", "n"} or any(len(v) != 1 for v in query.values())):
+        raise ValueError("Unexpected live HLS URI")
+    identifier = query.get("id", [""])[0]
+    if not re.fullmatch(r"[A-Za-z0-9]{8,64}", identifier) or (sid and identifier != sid):
+        raise ValueError("Unexpected live HLS session")
+    if "n" in query and not re.fullmatch(r"[0-9]{1,12}", query["n"][0]):
+        raise ValueError("Unexpected live HLS segment")
+    return "/api/live-hls/hls/" + filename + "?" + urlencode({k: v[0] for k, v in query.items()}), identifier
+
+
+def live_hls_playlist(value, sid=None):
+    lines = value.splitlines()
+    if not lines or lines[0].strip() != "#EXTM3U":
+        raise ValueError("Invalid live playlist")
+    ids = set()
+
+    def rewrite(uri):
+        path, identifier = live_hls_uri(uri, sid)
+        ids.add(identifier)
+        return path
+
+    rewritten = []
+    for line in lines:
+        if line.startswith("#"):
+            rewritten.append(re.sub(r'URI="([^"]+)"', lambda m: 'URI="' + rewrite(m[1]) + '"', line))
+        elif line.strip():
+            rewritten.append(rewrite(line.strip()))
+        else:
+            rewritten.append(line)
+    if len(ids) != 1:
+        raise ValueError("Invalid live HLS session")
+    return "\n".join(rewritten) + "\n", ids.pop()
+
+
+def live_hls_state(request):
+    state = request.app.state
+    state.auth.require(request)
+    if not state.settings.go2rtc or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", state.settings.camera):
+        raise HTTPException(404, "Camera unavailable")
+    return state
+
+
+def live_hls_fetch(state, path, params, limit):
+    try:
+        with state.upstream.client.stream("GET", state.settings.go2rtc + path, params=params) as upstream:
+            upstream.raise_for_status()
+            data = bytearray()
+            for chunk in upstream.iter_bytes():
+                data.extend(chunk)
+                if len(data) > limit:
+                    raise ValueError("Live media exceeds limit")
+            if not data:
+                raise ValueError("Empty live media")
+            return bytes(data)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(404 if exc.response.status_code == 404 else 502, "Live media unavailable") from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Live media unavailable") from exc
+
+
+@router.get("/api/live-hls/stream.m3u8")
+def live_hls_start(request: Request):
+    state = live_hls_state(request)
+    data = live_hls_fetch(state, "/api/stream.m3u8", {"src": state.settings.camera, "mp4": ""}, 65536)
+    try:
+        playlist, sid = live_hls_playlist(data.decode("utf-8"))
+    except ValueError as exc:
+        raise HTTPException(502, "Invalid live playlist") from exc
+    upstream = state.upstream
+    with upstream.live_hls_lock:
+        upstream.live_hls_sessions[sid] = time.monotonic()
+        upstream.live_hls_sessions.move_to_end(sid)
+        while len(upstream.live_hls_sessions) > 16:
+            upstream.live_hls_sessions.popitem(last=False)
+    return Response(playlist, media_type=HLS_FILES["playlist.m3u8"], headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/live-hls/hls/{filename}")
+def live_hls_segment(filename: str, request: Request, id: str, n: str | None = None):
+    state = live_hls_state(request)
+    if (filename not in HLS_FILES or not re.fullmatch(r"[A-Za-z0-9]{8,64}", id)
+            or (n is not None and not re.fullmatch(r"[0-9]{1,12}", n))):
+        raise HTTPException(404, "Live media unavailable")
+    upstream = state.upstream
+    with upstream.live_hls_lock:
+        stamp = upstream.live_hls_sessions.get(id)
+        if stamp is None or time.monotonic() - stamp > 30:
+            upstream.live_hls_sessions.pop(id, None)
+            raise HTTPException(404, "Live session expired")
+        upstream.live_hls_sessions[id] = time.monotonic()
+        upstream.live_hls_sessions.move_to_end(id)
+    params = {"id": id}
+    if n is not None:
+        params["n"] = n
+    data = live_hls_fetch(state, "/api/hls/" + filename, params, 16 * 1024**2)
+    if filename.endswith(".m3u8"):
+        try:
+            playlist, _ = live_hls_playlist(data.decode("utf-8"), id)
+            data = playlist.encode()
+        except ValueError as exc:
+            raise HTTPException(502, "Invalid live playlist") from exc
+    return Response(data, media_type=HLS_FILES[filename], headers={"Cache-Control": "no-store"})
