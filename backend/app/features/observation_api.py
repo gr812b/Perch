@@ -8,7 +8,7 @@ import zipfile
 from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
@@ -579,6 +579,68 @@ def gallery_export(body: GalleryExport, request: Request):
     stamp = datetime.now(UTC).date().isoformat()
     return Response(output.getvalue(), media_type="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="Perch-{stamp}.zip"'})
+
+
+def vod_filename(value):
+    return bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,180}\.(?:m3u8|m4s|mp4|ts|aac|vtt)", value))
+
+
+def rewrite_vod_playlist(text, prefix):
+    def local_uri(value):
+        parsed = urlsplit(value)
+        path = parsed.path
+        if parsed.query or parsed.fragment:
+            raise ValueError("Unexpected HLS URI parameters")
+        if path.startswith(prefix):
+            path = path[len(prefix):]
+        elif parsed.netloc or parsed.scheme or "/" in path:
+            raise ValueError("Unexpected HLS URI")
+        if not vod_filename(path):
+            raise ValueError("Unexpected HLS filename")
+        return path
+
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "#EXTM3U":
+        raise ValueError("Invalid HLS playlist")
+    result = []
+    for line in lines:
+        if line.startswith("#"):
+            # Rewrite initialization segment and rendition URIs too.
+            result.append(re.sub(r'URI="([^"]+)"', lambda m: 'URI="' + local_uri(m[1]) + '"', line))
+        elif line.strip():
+            result.append(local_uri(line.strip()))
+        else:
+            result.append(line)
+    return "\n".join(result) + "\n"
+
+
+@router.get("/journal/{oid}/vod/{filename}", dependencies=[Depends(auth)], response_class=StreamingResponse)
+def journal_vod(oid: int, filename: str, request: Request):
+    item = get_observation(request, oid)
+    state = configured(request)
+    if item.camera != state.settings.camera or not item.has_clip or not vod_filename(filename):
+        raise HTTPException(404, "Recording unavailable")
+    # Validate the linked identifier, and use only this observation's fixed VOD origin.
+    event_media_path(item, "clip.mp4")
+    prefix = "/vod/event/" + quote(item.event_id, safe="") + "/"
+    path = prefix + filename
+    if not filename.endswith(".m3u8"):
+        return relay(request, path, {"video/mp4", "video/iso.segment", "video/mp2t",
+                                     "audio/mp4", "audio/aac", "application/octet-stream", "text/vtt"}, True)
+    try:
+        with closing(state.upstream.media(path)) as upstream:
+            upstream.raise_for_status()
+            data = bytearray()
+            for chunk in upstream.iter_bytes():
+                data.extend(chunk)
+                if len(data) > 1024**2:
+                    raise ValueError("Playlist exceeds limit")
+            playlist = rewrite_vod_playlist(data.decode("utf-8"), prefix)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(404 if exc.response.status_code == 404 else 502, "Recording unavailable") from exc
+    except (ValueError, httpx.HTTPError) as exc:
+        raise HTTPException(502, "Invalid recording playlist") from exc
+    return Response(playlist, media_type="application/vnd.apple.mpegurl")
 
 
 def byte_range(value, size):
