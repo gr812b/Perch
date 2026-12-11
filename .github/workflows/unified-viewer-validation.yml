@@ -1,0 +1,15 @@
+# Temporary explicit validation trigger, removed before merge.
+name: Unified viewer validation
+on:
+  push:
+    branches: [unified-viewer-history]
+    paths:
+      - .github/workflows/unified-viewer-validation.yml
+      - .github/unified-viewer-validation-request
+permissions:
+  contents: read
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+    with:
+      scope: full
