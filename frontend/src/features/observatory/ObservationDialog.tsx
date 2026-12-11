@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Modal, SegmentedControl, Skeleton, Slider, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
-import { IconCheck, IconPencil, IconPhoto, IconStar, IconX } from '@tabler/icons-react';
+import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Modal, Skeleton, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
+import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 import { MediaToolbar, expandMedia, exportPhoto, mediaFilename, readMedia } from './MediaToolbar';
@@ -8,6 +8,7 @@ import { durationLabel, observationDate, observationTitle, type Observation } fr
 
 type Edit = components['schemas']['Edit'];
 type Candidate = {offset:number; jpeg:string; thumbnail:string; full:string};
+type Preview = {offset:number; thumbnail:string};
 type GalleryPhoto=components['schemas']['GalleryPhoto'];
 const mutation={'X-Perch-Request':'1'};
 const formatOffset=(s:number)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -58,7 +59,10 @@ function seek(video:HTMLVideoElement,at:number,signal:AbortSignal):Promise<void>
 function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   item:Observation;onChanged:(item:Observation)=>void;onClose:()=>void;onUnauthorized:()=>void;allowShare:boolean;
 }){
-  const [mode,setMode]=useState<'photo'|'video'>('photo');
+  const [clipUrl,setClipUrl]=useState('');
+  const [playing,setPlaying]=useState(false);
+  const [clipLoading,setClipLoading]=useState(false);
+  const [retry,setRetry]=useState(0);
   const [title,setTitle]=useState(item.title??'');
   const [editing,setEditing]=useState(false);
   const [note,setNote]=useState(item.note);
@@ -69,13 +73,13 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   const [clipError,setClipError]=useState(false);
   const [ready,setReady]=useState(false);
   const [generating,setGenerating]=useState(false);
-  const [candidates,setCandidates]=useState<(Candidate|null)[]>(()=>Array(FRAME_COUNT).fill(null));
+  const [candidates,setCandidates]=useState<(Preview|null)[]>(()=>Array(FRAME_COUNT).fill(null));
   const [clipDuration,setClipDuration]=useState(0);
   const [playhead,setPlayhead]=useState(0);
   const [frameError,setFrameError]=useState(false);
   const [seekingFrame,setSeekingFrame]=useState(false);
-  const attempted=useRef(false);
   const [candidate,setCandidate]=useState<Candidate>();
+  const [showStill,setShowStill]=useState(false);
   const [busy,setBusy]=useState(false);
   const [gallery,setGallery]=useState<GalleryPhoto[]>([]);
   const [mediaBusy,setMediaBusy]=useState(false);
@@ -84,11 +88,13 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   const [error,setError]=useState('');
   const video=useRef<HTMLVideoElement>(null);
   const generation=useRef<AbortController|null>(null);
+  const sampler=useRef<HTMLVideoElement>(null);
   const mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current?.abort();};},[]);
   const base='/api/journal/'+item.id;
   const hasClip=item.has_clip||item.preserved_clip;
-  const source=candidate?'clip':box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
+  const useClip=hasClip&&!clipError&&!!clipUrl&&!showStill;
+  const source=candidate&&!showStill?'clip':box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const sourceKey=candidate?'clip:'+Math.round(candidate.offset*1000):source==='chosen'?'chosen:'+item.photo_version:source;
   const saved=gallery.find(p=>p.source_key===sourceKey);
   const photoSrc=candidate?'data:image/jpeg;base64,'+candidate.jpeg
@@ -97,6 +103,37 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     :item.preserved_frame?base+'/frame':base+'/snapshot?height=1080&bbox=false';
 
   useEffect(()=>{setPhotoError(false);},[photoSrc]);
+  // The recorder may return a dynamically generated, non-range-seekable MP4.
+  // Fetch it once, share the object URL between the player and thumbnail sampler.
+  useEffect(()=>{
+    if(!hasClip)return;
+    const controller=new AbortController();
+    let url='';
+    setClipLoading(true);setClipError(false);setReady(false);setClipUrl('');setCandidate(undefined);
+    setCandidates(Array(FRAME_COUNT).fill(null));setClipDuration(0);setPlayhead(0);
+    void (async()=>{
+      try{
+        const response=await fetch(base+'/clip',{signal:controller.signal,credentials:'same-origin'});
+        if(!response.ok||!response.body)throw Error('Clip unavailable');
+        const reader=response.body.getReader();
+        const chunks:Uint8Array<ArrayBuffer>[]=[];
+        let bytes=0;
+        try{
+          for(;;){
+            const {done,value}=await reader.read();if(done)break;
+            bytes+=value.byteLength;
+            if(bytes>128*1024*1024)throw Error('Clip too large for local seeking');
+            chunks.push(new Uint8Array(value));
+          }
+        }finally{await reader.cancel().catch(()=>{});}
+        if(controller.signal.aborted)return;
+        url=URL.createObjectURL(new Blob(chunks,{type:'video/mp4'}));
+        setClipUrl(url);
+      }catch{if(!controller.signal.aborted)setClipError(true);}
+      finally{if(!controller.signal.aborted)setClipLoading(false);}
+    })();
+    return()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
+  },[base,hasClip,retry]);
   useEffect(()=>{
     let active=true;
     void Promise.resolve(api.GET('/api/gallery',{params:{query:{observation_id:item.id,limit:100}}})).then(r=>{if(active&&r?.data)setGallery(r.data.items);}).catch(()=>{});
@@ -106,7 +143,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     :source==='chosen'?base+'/photo?v='+item.photo_version
     :source==='original'?base+'/frame':base+'/snapshot?native=true&bbox=false';
   async function toggleHeart(){
-    if(mediaBusy)return;
+    if(mediaBusy||(useClip&&!candidate))return;
     setMediaBusy(true);setError('');
     try{
       if(saved){
@@ -129,14 +166,14 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     }catch{if(mounted.current)setError('Could not update gallery. The photo may be unavailable or storage full.');}
     finally{if(mounted.current)setMediaBusy(false);}
   }
-  async function exportCurrent(share:boolean){
+  async function exportCurrent(share:boolean,asVideo=false){
     if(mediaBusy||(share&&!allowShare))return;
     setMediaBusy(true);setError('');
     try{
-      if(mode==='video'&&!share){
-        const link=document.createElement('a');link.href=base+'/clip';link.download=mediaFilename(observationTitle(item),item.observed_at,'mp4');document.body.appendChild(link);link.click();link.remove();
+      if(asVideo&&!share){
+        const link=document.createElement('a');link.href=clipUrl||base+'/clip';link.download=mediaFilename(observationTitle(item),item.observed_at,'mp4');document.body.appendChild(link);link.click();link.remove();
       }else{
-        const blob=await readMedia(mode==='video'?base+'/clip':saved?'/api/gallery/'+saved.id+'/image':cleanSrc);
+        const blob=await readMedia(asVideo?(clipUrl||base+'/clip'):saved?'/api/gallery/'+saved.id+'/image':cleanSrc);
         await exportPhoto(blob,observationTitle(item),item.observed_at,share,candidate?'frame-'+Math.round(candidate.offset*1000):'');
       }
     }catch{if(mounted.current)setError('Media could not be exported.');}
@@ -160,86 +197,41 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     }catch{if(mounted.current)setError('Could not save. The recording may be unavailable or storage full.');return false;}
     finally{if(mounted.current)setBusy(false);}
   }
+  // Only this hidden decoder is ever moved by background thumbnail generation.
   async function generate(){
-    const v=video.current;
+    const v=sampler.current;
     if(!v||v.readyState<2||!Number.isFinite(v.duration)||v.duration<=0||generation.current)return;
     const controller=new AbortController();generation.current=controller;
-    attempted.current=true;
-    const original=v.currentTime;v.pause();setGenerating(true);setFrameError(false);
+    setGenerating(true);setFrameError(false);
     try{
       const offsets=filmstripOffsets(v.duration);
       for(let i=0;i<offsets.length;i++){
-        if(candidates[i])continue;
         await seek(v,offsets[i],controller.signal);
         if(controller.signal.aborted)return;
-        const frame=capture(v);
+        const frame={offset:v.currentTime,thumbnail:jpeg(v,320,90000)};
         setCandidates(old=>old.map((value,index)=>index===i?frame:value));
       }
-    }catch{if(!controller.signal.aborted&&mounted.current)setFrameError(true);}
-    finally{
-      if(generation.current===controller){
-        generation.current=null;
-        if(mounted.current){
-          setGenerating(false);
-          if(!controller.signal.aborted){try{v.currentTime=original;}catch{/* unavailable */}}
-        }
-      }
-    }
+    }catch{if(!controller.signal.aborted)setFrameError(true);}
+    finally{if(generation.current===controller){generation.current=null;if(mounted.current)setGenerating(false);}}
   }
-  useEffect(()=>{
-    if(ready&&mode==='photo'&&!attempted.current&&!generation.current)void generate();
-  },[ready,mode]);
-  function cancelSampling(){
-    if(generation.current){generation.current.abort();generation.current=null;}
-    setGenerating(false);setSeekingFrame(false);
-  }
-  function switchMode(value:string){
-    cancelSampling();
-    if(value==='photo'){
-      video.current?.pause();
-      if(candidates.some(frame=>!frame))attempted.current=false;
-    }
-    setMode(value as 'photo'|'video');
-  }
-  function selectCandidate(frame:Candidate){
-    if(mode==='video'){
-      cancelSampling();
-      attempted.current=candidates.every(Boolean);
-    }
-    video.current?.pause();
-    setCandidate(frame);setPlayhead(frame.offset);setBox(false);setMode('photo');setError('');
-  }
-  async function selectTime(at:number){
+  function updateFrame(){
     const v=video.current;
-    if(!v||!ready||!Number.isFinite(v.duration)||v.duration<=0)return;
-    cancelSampling();attempted.current=true;
-    const controller=new AbortController();generation.current=controller;
-    v.pause();setMode('photo');setSeekingFrame(true);setFrameError(false);
-    try{
-      await seek(v,Math.min(Math.max(0,v.duration-.05),Math.max(0,at)),controller.signal);
-      if(!controller.signal.aborted&&mounted.current){
-        const frame=capture(v);
-        setCandidate(frame);setBox(false);setPlayhead(frame.offset);
-      }
-    }catch{if(!controller.signal.aborted&&mounted.current)setFrameError(true);}
-    finally{if(generation.current===controller){
-      generation.current=null;
-      if(mounted.current){
-        setSeekingFrame(false);
-        // Resume missing previews after an intentional scrub, without changing the selected photo.
-        if(candidates.some(frame=>!frame)&&!controller.signal.aborted)void generate();
-      }
-    }}
+    if(!v||v.seeking||!v.paused||v.readyState<2)return;
+    try{setCandidate(capture(v));setPlayhead(v.currentTime);setSeekingFrame(false);}
+    catch{setCandidate(undefined);setSeekingFrame(false);setFrameError(true);}
   }
-  function fromVideo(){
-    try{
-      if(!video.current)throw new Error();
-      video.current.pause();selectCandidate(capture(video.current));
-    }catch{setError('No decoded frame available yet.');}
+  function selectTime(at:number){
+    const v=video.current;
+    if(!v||!Number.isFinite(v.duration)||v.duration<=0)return;
+    setShowStill(false);v.pause();setPlaying(false);
+    const target=Math.min(Math.max(0,v.duration-.05),Math.max(0,at));
+    setPlayhead(target);setCandidate(undefined);setSeekingFrame(true);
+    if(Math.abs(v.currentTime-target)<.015&&!v.seeking){updateFrame();return;}
+    v.currentTime=target;
   }
   async function savePhoto(){
     if(candidate&&await action('photo',undefined,candidate)){
-      setCandidate(undefined);setBox(false);
+      setBox(false);
     }
   }
   return <Stack gap="sm">
@@ -255,36 +247,43 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     {error&&<Alert color="red">{error}</Alert>}
     <div ref={stage} className={"observation-media-stage"+(expanded?" media-expanded":"")}>
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
-      {mode==='photo'&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
-        :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
-      {hasClip&&<video className="dialog-video" ref={video} controls playsInline preload="auto" src={base+'/clip'} style={mode==='photo'?{position:'absolute',width:1,height:1,opacity:0,pointerEvents:'none'}:undefined} tabIndex={mode==='photo'?-1:0} aria-hidden={mode==='photo'} onLoadedMetadata={e=>{const duration=e.currentTarget.duration;if(Number.isFinite(duration)&&duration>0)setClipDuration(duration);}} onLoadedData={()=>setReady(true)} onError={()=>{cancelSampling();setClipError(true);setReady(false);}}/>}
-      {mode==='video'&&clipError&&<Text p="md" c="dimmed" size="sm">Clip unavailable.</Text>}
+      {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
+        :<img className="dialog-photo" src={showStill?(item.photo_version?base+'/photo?v='+item.photo_version:base+'/snapshot?height=1080&bbox='+box):photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
+      {hasClip&&clipUrl&&<video className="dialog-video" ref={video} controls playsInline preload="auto" src={clipUrl} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
+        onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration)&&v.duration>0){setClipDuration(v.duration);}}}
+        onLoadedData={()=>{setReady(true);updateFrame();}}
+        onPlay={()=>{setPlaying(true);setCandidate(undefined);}}
+        onPause={()=>{setPlaying(false);updateFrame();}}
+        onSeeking={()=>{setCandidate(undefined);setSeekingFrame(true);}}
+        onSeeked={updateFrame}
+        onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
+        onEnded={()=>{setPlaying(false);updateFrame();}}
+        onError={()=>{setClipError(true);setReady(false);}}/>}
+      {clipLoading&&<div className="clip-loading"><Text size="xs">Loading recording…</Text></div>}
     </div>
+    {clipUrl&&<video ref={sampler} muted playsInline preload="auto" src={clipUrl} className="filmstrip-sampler" aria-hidden="true" tabIndex={-1} onLoadedData={()=>void generate()} onError={()=>setFrameError(true)}/>}
     <Group justify="space-between" align="center" gap="xs">
-      <SegmentedControl size="sm" value={mode} onChange={switchMode} data={[{value:'photo',label:'Photo'},{value:'video',label:'Video',disabled:!hasClip}]}/>
-      {mode==='photo'&&!candidate&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>setBox(e.currentTarget.checked)}/>}
-      {mode==='video'&&<Button variant="light" size="xs" disabled={!ready||clipError} onClick={fromVideo}>Use current frame</Button>}
-      <MediaToolbar hearted={!!saved} onHeart={mode==='photo'?()=>void toggleHeart():undefined} onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} busy={mediaBusy} allowShare={allowShare} disabled={mode==='photo'?photoError:clipError||!hasClip}/>
+      {hasClip&&clipError&&<Button size="xs" variant="default" onClick={()=>setRetry(x=>x+1)}>Retry video</Button>}
+      {hasClip&&clipUrl&&!clipError&&<Button variant="subtle" color="gray" size="compact-sm" onClick={()=>{if(!showStill){video.current?.pause();setCandidate(undefined);}else{updateFrame();}setShowStill(v=>!v);}}>{showStill?'Back to recording':'Original photograph'}</Button>}
+      {!useClip&&!candidate&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id||!!item.photo_version} onChange={e=>setBox(e.currentTarget.checked)}/>}
+      {useClip&&<Tooltip label="Download video"><ActionIcon variant="subtle" color="gray" aria-label="Download video" disabled={!ready||mediaBusy} onClick={()=>void exportCurrent(false,true)}><IconDownload size={19}/></ActionIcon></Tooltip>}
+      <MediaToolbar hearted={!!saved} onHeart={()=>void toggleHeart()} onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} busy={mediaBusy} disabled={useClip?playing||seekingFrame||!candidate:photoError} allowShare={allowShare}/>
     </Group>
-    <Stack gap={6} className="observation-filmstrip">
+    {hasClip&&<Stack gap={6} className="observation-filmstrip">
       <Group justify="space-between" gap="xs" wrap="nowrap">
         <Text fw={500} size="sm">Photographs</Text>
-        {hasClip&&clipDuration>0&&<Text size="xs" c="dimmed" className="filmstrip-time">{formatOffset(playhead)} / {formatOffset(clipDuration)}</Text>}
-        {hasClip&&candidates.some(frame=>!frame)&&!generating&&ready&&!seekingFrame&&<Button size="compact-xs" variant="subtle" color="gray" onClick={()=>{if(mode==='video'){setMode('photo');}void generate();}}>Load frames</Button>}
+        {clipDuration>0&&<Text size="xs" c="dimmed" className="filmstrip-time">{formatOffset(playhead)} / {formatOffset(clipDuration)}</Text>}
       </Group>
-      {hasClip&&!clipError?<><div className="candidate-strip">
-        {candidates.map((frame,i)=><button key={i} disabled={!frame} className={'candidate-frame '+(frame&&candidate===frame?'selected':'')} aria-label={frame?'Select frame '+formatOffset(frame.offset):'Frame '+(i+1)+(generating||!ready?' loading':' unavailable')} onClick={()=>{if(frame)selectCandidate(frame);}}>
+      {!clipError?<div className="candidate-strip">
+        {candidates.map((frame,i)=><button key={i} disabled={!frame||!ready} className={'candidate-frame '+(frame&&Math.abs(playhead-frame.offset)<.1?'selected':'')} aria-label={frame?'Select frame '+formatOffset(frame.offset):'Frame '+(i+1)+(generating||!ready?' loading':' unavailable')} onClick={()=>{if(frame)selectTime(frame.offset);}}>
           {frame?<img src={'data:image/jpeg;base64,'+frame.thumbnail} alt="Clip frame"/>:<Skeleton className="candidate-placeholder" animate={generating||!ready}/>}
           <Text size="xs" c="dimmed" ta="center">{clipDuration>0?formatOffset(filmstripOffsets(clipDuration)[i]):'–:––'}</Text>
         </button>)}
-      </div>
-      <Slider min={0} max={Math.max(.1,clipDuration)} step={.05} value={Math.min(playhead,Math.max(.1,clipDuration))} onChange={setPlayhead} onChangeEnd={at=>void selectTime(at)} label={formatOffset} thumbLabel="Choose photograph time" disabled={!ready||clipDuration<=0} size="sm" className="filmstrip-slider"/>
-      <Group justify="space-between"><Text size="xs" c="dimmed">0:00</Text><Text size="xs" c="dimmed">{clipDuration>0?formatOffset(clipDuration):'–:––'}</Text></Group>
-      {frameError&&<Text size="xs" c="dimmed">Some frames couldn't load. Try the video or reload frames.</Text>}
-      {seekingFrame&&<Text size="xs" c="dimmed">Loading frame…</Text>}
-      {candidate&&<Group justify="end"><Button variant="default" size="xs" onClick={()=>setCandidate(undefined)}>Cancel</Button><Button size="xs" loading={busy} onClick={()=>void savePhoto()}>Set as observation photo</Button></Group>}
-      </>:<Text size="xs" c="dimmed">No video frames available.</Text>}
-    </Stack>
+      </div>:<Text size="xs" c="dimmed">Recording unavailable or exceeds the 128 MiB local playback limit. Download the original video to view it.</Text>}
+      {frameError&&<Group justify="space-between"><Text size="xs" c="dimmed">Some previews could not load.</Text><Button size="compact-xs" variant="subtle" onClick={()=>void generate()}>Retry previews</Button></Group>}
+      {useClip&&!playing&&candidate&&<Group justify="end"><Button size="xs" variant="default" loading={busy} onClick={()=>void savePhoto()}>Set as observation photo</Button></Group>}
+      {clipError&&<Button size="xs" variant="default" onClick={()=>void exportCurrent(false,true)}>Download original video</Button>}
+    </Stack>}
     <Group gap="xs">
       <Button size="xs" variant="default" disabled={busy||item.preserved_frame} onClick={()=>void action('frame')}>{item.preserved_frame?'Original photo saved':'Keep original photo'}</Button>
       <Button size="xs" variant="default" disabled={busy||item.preserved_clip||item.end==null||!item.has_clip} onClick={()=>void action('clip')}>{item.preserved_clip?'Video saved':'Keep video'}</Button>
