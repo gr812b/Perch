@@ -93,3 +93,10 @@ body { background: var(--paper); color: var(--ink); }
   .home-chart { gap: 2px; }
   .home-sighting-meta { padding: 8px; }
 }
+
+.camera-status { display: inline-flex; align-items: center; gap: 6px; }
+.camera-dot { height: 7px; width: 7px; border-radius: 50%; background: #777b83; }
+.camera-dot.is-live { background: #f15b60; }
+.observation-evidence { margin: 12px 0; color: var(--mantine-color-dimmed); font-size: .85rem; }
+.observation-evidence summary { cursor: pointer; }
+.detail .mantine-SegmentedControl-root label { margin: 0; }
