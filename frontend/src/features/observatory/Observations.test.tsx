@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { afterEach, expect, test, vi } from 'vitest';
 import { api } from '../../api/client';
@@ -14,7 +14,7 @@ const patch=vi.mocked(api.PATCH);
 const bird:Observation={id:7,site:'lab',provider:'test',source_id:'7',camera:'backyard',event_id:'123-abc',
   observed_at:1234,start:1230,end:1240,provider_species:'Jay',species:'Jay',species_score:.8,detection_score:.9,model:'test',
   favorite:false,corrected:false,note:'',has_frame:true,has_clip:false,preserved_frame:false,preserved_clip:false,title:'Morning jay',photo_version:'photo-digest'};
-afterEach(()=>{cleanup();get.mockReset();patch.mockReset();});
+afterEach(()=>{cleanup();get.mockReset();patch.mockReset();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 test('chronological rows use the chosen thumbnail and open the selected observation',async()=>{
   get.mockImplementation(async (path)=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:path==='/api/journal-days'?[{day:'1970-01-01',captures:1},{day:'1969-12-31',captures:5}]:{items:[bird],next_before:null},response:new Response()} as never));
@@ -89,4 +89,32 @@ test('gallery opens an independent saved photograph and links to its observation
   expect(screen.getByRole('button',{name:'Fullscreen'})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Open observation'}));
   expect(open).toHaveBeenCalledWith(7);
+});
+
+test('filmstrip seeks only the visible player and background sampling does not reset it',async()=>{
+  const bytes=new Uint8Array([1,2,3]);
+  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,body:{getReader:()=>{let sent=false;return {read:async()=>sent?{done:true}:{done:false,value:(sent=true,bytes)},cancel:async()=>{}};}}})));
+  const OriginalURL=URL;
+  vi.stubGlobal('URL',class extends OriginalURL {static createObjectURL(){return 'blob:test-clip';}static revokeObjectURL(){}});
+  vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:()=>{}} as never);
+  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,abc');
+  render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
+  const player=await screen.findByLabelText('Observation video') as HTMLVideoElement;
+  const sampler=document.querySelector('.filmstrip-sampler') as HTMLVideoElement;
+  for(const v of [player,sampler]){
+    Object.defineProperties(v,{duration:{value:60},readyState:{value:2},paused:{value:true},seeking:{value:false},videoWidth:{value:1920},videoHeight:{value:1080}});
+  }
+  fireEvent.loadedMetadata(player);
+  fireEvent.loadedData(player);
+  fireEvent.loadedData(sampler);
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Select frame 0:00'})).toBeTruthy());
+  await act(async()=>{fireEvent.seeked(sampler);});
+  const second=await screen.findByRole('button',{name:'Select frame 0:09'});
+  fireEvent.click(second);
+  expect(player.currentTime).toBeCloseTo(59.95/6);
+  fireEvent.seeked(player);
+  await act(async()=>{fireEvent.seeked(sampler);});
+  expect(player.currentTime).toBeCloseTo(59.95/6);
+  expect((screen.getByRole('button',{name:'Save to gallery'}) as HTMLButtonElement).disabled).toBe(false);
 });
