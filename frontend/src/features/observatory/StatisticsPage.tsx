@@ -51,7 +51,7 @@ function Timeline({data,onOpen}: {data: Statistics;onOpen:(id:number)=>void}) {
   const rows=useMemo(()=>timelineLanes(data.timeline,start,end),[data.timeline,start,end]);
   const ticks=Array.from({length:7},(_,i)=>({position:i/6*100,label:time(start+span*i/6)}));
   const count=rows.reduce((sum,row)=>sum+row.entries.length,0);
-  const label=(minute:number)=>minute===fullMinutes?'Midnight':time(data.start+minute*60);
+  const label=(minute:number)=>minute===fullMinutes?'24:00':new Date((data.start+minute*60)*1000).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const overview=useMemo(()=>{
     const buckets=Array(48).fill(0) as number[];
     for(const event of data.timeline){
@@ -73,7 +73,7 @@ function Timeline({data,onOpen}: {data: Statistics;onOpen:(id:number)=>void}) {
       </div>
       <RangeSlider min={0} max={fullMinutes} minRange={5} step={1} value={window} onChange={setWindow}
         label={label} thumbSize={15} size="sm" className="timeline-range" thumbFromLabel="Start of timeline" thumbToLabel="End of timeline"/>
-      <Group justify="space-between" mt={4}><Text size="xs" c="dimmed">Midnight</Text><Text size="xs" c="dimmed">Midnight</Text></Group>
+      <Group justify="space-between" mt={4}><Text size="xs" c="dimmed">00:00</Text><Text size="xs" c="dimmed">24:00</Text></Group>
     </div>
     {!rows.length?<Text c="dimmed" size="sm" py="xl">No observations in this time window.</Text>:<div className="timeline-scroll">
       <div className="timeline-inner">
