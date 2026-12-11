@@ -280,10 +280,28 @@ def relay(request, path, allowed, allow_range=False):
                              media_type=mime, headers=headers, background=BackgroundTask(upstream.close))
 
 
-def event_clip_path(item):
+def event_media_path(item, filename):
     if not item.event_id or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?-[A-Za-z0-9_-]{1,128}", item.event_id):
         raise HTTPException(404, "No linked recorder event")
-    return "/api/events/" + quote(item.event_id, safe="") + "/clip.mp4"
+    return "/api/events/" + quote(item.event_id, safe="") + "/" + filename
+
+
+def event_clip_path(item):
+    return event_media_path(item, "clip.mp4")
+
+
+@router.get("/journal/{oid}/snapshot", dependencies=[Depends(auth)], response_class=StreamingResponse)
+def snapshot(oid: int, request: Request,
+             height: Annotated[int, Query(ge=144, le=1080)] = 720,
+             bbox: bool = True):
+    item = get_observation(request, oid)
+    if item.camera != request.app.state.settings.camera:
+        raise HTTPException(404, "Camera unavailable")
+    # Frigate draws the tracked object's box on its own matching snapshot.
+    # Never transfer that box onto a different, time-seeked recording frame.
+    path = event_media_path(item, "snapshot.jpg")
+    path += f"?bbox={int(bbox)}&crop=0&timestamp=0&height={height}&quality=85"
+    return relay(request, path, {"image/jpeg"})
 
 
 def byte_range(value, size):
