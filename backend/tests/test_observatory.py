@@ -109,6 +109,9 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert "HttpOnly" in response.headers["set-cookie"]
         assert client.get("/api/journal").json()["items"][0]["species"] == "Jay"
+        day_index = client.get("/api/journal-days", params={"timezone": "UTC", "species": "Jay"})
+        assert day_index.status_code == 200 and day_index.json() == [{"day": datetime.fromtimestamp(item.observed_at, UTC).date().isoformat(), "captures": 1}]
+        assert client.get("/api/journal-days", params={"timezone": "UTC", "favorite": True}).json() == []
         assert client.patch(f"/api/journal/{oid}", json={"species": None}).status_code == 403
         result = client.patch(f"/api/journal/{oid}", headers=headers, json={"species": None, "favorite": True})
         assert result.status_code == 200
