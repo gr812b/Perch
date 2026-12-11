@@ -1,0 +1,15 @@
+# Temporary explicit validation trigger, removed before merge.
+name: Media timeline polish validation
+on:
+  push:
+    branches: [media-timeline-polish]
+    paths:
+      - .github/workflows/media-timeline-validation.yml
+      - .github/media-timeline-validation-request
+permissions:
+  contents: read
+jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
+    with:
+      scope: full
