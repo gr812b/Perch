@@ -82,6 +82,15 @@ class Count(BaseModel):
     captures: int
 
 
+class HomeSummary(BaseModel):
+    captures: int
+    favorites: int
+    species: int
+    activity: list[int]
+    recent: list[Observation]
+    saved: list[Observation]
+
+
 class Coverage(BaseModel):
     start: float
     end: float
@@ -171,6 +180,16 @@ def status(request: Request) -> Status:
 def check_interval(start, end, limit=86400):
     if not all(math.isfinite(t) for t in (start, end)) or start < 0 or not start < end or end-start > limit:
         raise HTTPException(400, "Invalid time interval")
+
+
+@router.get("/home", dependencies=[Depends(auth)])
+def home(request: Request, start: float, end: float,
+         buckets: Annotated[int, Query(ge=1, le=48)] = 24) -> HomeSummary:
+    check_interval(start, end, 8 * 86400)
+    state = request.app.state
+    return HomeSummary.model_validate(
+        state.store.home_summary(state.settings.site, start, end, buckets)
+    )
 
 
 @router.get("/coverage", dependencies=[Depends(auth)])
