@@ -37,7 +37,9 @@ jobs:
         with:
           node-version: '22'
       - name: Install locked frontend dependencies
-        run: npm ci --no-audit --no-fund
+        run: |
+          test "$(npm view hls.js@1.6.15 dist.integrity --registry=https://registry.npmjs.org)" = "sha512-E3a5VwgXimGHwpRGV+WxRTKeSp2DW5DI5MWv34ulL3t5UNmyJWCQ1KmLEHbYzcfThfXG8amBL+fCYPneGHC4VA=="
+          npm ci --no-audit --no-fund
         working-directory: frontend
       - name: Frontend checks and build
         run: npm run check
