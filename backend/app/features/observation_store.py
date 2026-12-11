@@ -52,6 +52,8 @@ class Observation(BaseModel):
     preserved_clip: bool = False
     title: str | None = None
     photo_version: str | None = None
+    photo_offset: float | None = None
+    photo_source: str | None = None
 
 
 def canonical(value):
@@ -222,7 +224,7 @@ class Store:
         if favorite:
             where.append("favorite=1")
         with self.connect() as db:
-            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE " + " AND ".join(where)
+            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE " + " AND ".join(where)
                               + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
             return [self.observation(row) for row in rows]
 
@@ -244,7 +246,7 @@ class Store:
 
     def get(self, site, oid):
         with self.connect() as db:
-            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE site=? AND id=? AND hidden=0",
+            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
             return self.observation(row) if row else None
 
@@ -266,7 +268,7 @@ class Store:
                            + " WHERE id=?", (*updates.values(), oid))
                 db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
                            (oid, time.time(), canonical(changes)))
-            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE id=?", (oid,)).fetchone())
+            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE id=?", (oid,)).fetchone())
 
     def stats(self, site):
         with self.connect() as db:
@@ -323,7 +325,7 @@ class Store:
             row = db.execute(f"SELECT {column} FROM chosen_photos WHERE observation_id=?", (oid,)).fetchone()
             return bytes(row[0]) if row else None
 
-    def choose_photo(self, site, oid, offset, data, thumbnail, budget):
+    def choose_photo(self, site, oid, offset, data, thumbnail, budget, source=None):
         digest = hashlib.sha256(data).hexdigest()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -342,7 +344,7 @@ class Store:
                     thumbnail=excluded.thumbnail
             """, (oid, offset, time.time(), digest, data, thumbnail))
             db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
-                       (oid, time.time(), canonical({"chosen_photo": digest, "clip_offset": offset})))
+                       (oid, time.time(), canonical({"chosen_photo": digest, "clip_offset": offset, "photo_source": source})))
 
     @staticmethod
     def gallery_columns():
