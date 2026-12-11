@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Button, Group, Text } from '@mantine/core';
 
 type Connection = 'connecting' | 'live' | 'reconnecting' | 'unavailable';
 
@@ -114,12 +115,14 @@ export function LivePlayer() {
       video.onerror = null;
     };
   }, [attempt]);
-  return <div>
-    <p role="status">{connection === 'live' ? 'Live · unmute for sound' :
+  return <div className="live-player">
+    <video className="live-frame" ref={ref} controls autoPlay muted playsInline aria-label="Live camera video" />
+    <Group justify="space-between" mt="xs" align="center">
+    <Text size="xs" c="dimmed" role="status">{connection === 'live' ? 'Live · unmute for sound' :
       connection === 'connecting' ? 'Connecting to camera…' :
       connection === 'reconnecting' ? 'Camera disconnected; reconnecting…' :
-      'Live video unavailable in this browser or the camera is offline.'}</p>
-    <video className="live-frame" ref={ref} controls autoPlay muted playsInline aria-label="Live camera video" />
-    {connection === 'unavailable' && <button onClick={() => retry(x => x + 1)}>Retry live stream</button>}
+      'Live video unavailable in this browser or the camera is offline.'}</Text>
+    {connection === 'unavailable' && <Button size="compact-xs" variant="subtle" onClick={() => retry(x => x + 1)}>Retry</Button>}
+    </Group>
   </div>;
 }
