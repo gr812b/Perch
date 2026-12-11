@@ -215,3 +215,9 @@ body { background: var(--paper); color: var(--ink); }
 .gallery-tile-info .mantine-Text-root:first-child { font-size:12px; font-weight:500; min-width:0; }
 .gallery-tile-info .mantine-Text-root:last-child { font-size:10px; flex-shrink:0; }
 @media(max-width:575px){.gallery-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}.gallery-tile-info{display:block;padding:5px 7px;}}
+
+.observation-day { margin:0 0 8px; }
+.observation-day-heading { display:flex; align-items:center; gap:10px; width:100%; border:1px solid var(--line); border-radius:6px; background:var(--panel); color:inherit; text-align:left; padding:11px 13px; cursor:pointer; }
+.observation-day-heading:hover { border-color:#65716e; }
+.observation-day-heading[aria-expanded=true] { margin-bottom:7px; }
+.observation-day-heading:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
