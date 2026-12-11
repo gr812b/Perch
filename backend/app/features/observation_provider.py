@@ -50,6 +50,8 @@ class Upstream:
         self.settings = settings
         self.thumbnail_cache = OrderedDict()
         self.thumbnail_lock = threading.Lock()
+        self.live_hls_lock = threading.Lock()
+        self.live_hls_sessions = OrderedDict()
         self.client = client or httpx.Client(timeout=httpx.Timeout(30, connect=5),
                                              follow_redirects=False, trust_env=False,
                                              limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
