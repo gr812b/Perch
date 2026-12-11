@@ -147,9 +147,11 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
     setMode(value as 'photo'|'video');
   }
   function selectCandidate(frame:Candidate){
-    cancelSampling();
+    if(mode==='video'){
+      cancelSampling();
+      attempted.current=candidates.every(Boolean);
+    }
     video.current?.pause();
-    attempted.current=true;
     setCandidate(frame);setPlayhead(frame.offset);setBox(false);setMode('photo');setError('');
   }
   async function selectTime(at:number){
@@ -165,7 +167,14 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
         setCandidate(frame);setBox(false);setPlayhead(frame.offset);
       }
     }catch{if(!controller.signal.aborted&&mounted.current)setFrameError(true);}
-    finally{if(generation.current===controller){generation.current=null;if(mounted.current)setSeekingFrame(false);}}
+    finally{if(generation.current===controller){
+      generation.current=null;
+      if(mounted.current){
+        setSeekingFrame(false);
+        // Resume missing previews after an intentional scrub, without changing the selected photo.
+        if(candidates.some(frame=>!frame)&&!controller.signal.aborted)void generate();
+      }
+    }}
   }
   function fromVideo(){
     try{
@@ -207,7 +216,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
         {hasClip&&candidates.some(frame=>!frame)&&!generating&&ready&&!seekingFrame&&<Button size="compact-xs" variant="subtle" color="gray" onClick={()=>{if(mode==='video'){setMode('photo');}void generate();}}>Load frames</Button>}
       </Group>
       {hasClip&&!clipError?<><div className="candidate-strip">
-        {candidates.map((frame,i)=><button key={i} disabled={!frame} className={'candidate-frame '+(frame&&candidate===frame?'selected':'')} aria-label={frame?'Select frame '+formatOffset(frame.offset):'Frame '+(i+1)+' loading'} onClick={()=>{if(frame)selectCandidate(frame);}}>
+        {candidates.map((frame,i)=><button key={i} disabled={!frame} className={'candidate-frame '+(frame&&candidate===frame?'selected':'')} aria-label={frame?'Select frame '+formatOffset(frame.offset):'Frame '+(i+1)+(generating||!ready?' loading':' unavailable')} onClick={()=>{if(frame)selectCandidate(frame);}}>
           {frame?<img src={'data:image/jpeg;base64,'+frame.thumbnail} alt="Clip frame"/>:<Skeleton className="candidate-placeholder" animate={generating||!ready}/>}
           <Text size="xs" c="dimmed" ta="center">{clipDuration>0?formatOffset(filmstripOffsets(clipDuration)[i]):'–:––'}</Text>
         </button>)}
