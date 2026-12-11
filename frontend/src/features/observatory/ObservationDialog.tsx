@@ -78,7 +78,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   const [playhead,setPlayhead]=useState(0);
   const [frameError,setFrameError]=useState(false);
   const [seekingFrame,setSeekingFrame]=useState(false);
-  const [candidate,setCandidate]=useState<Candidate>();
+  const [decoded,setCandidate]=useState<Candidate>();
   const [showStill,setShowStill]=useState(false);
   const [busy,setBusy]=useState(false);
   const [gallery,setGallery]=useState<GalleryPhoto[]>([]);
@@ -94,7 +94,8 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   const base='/api/journal/'+item.id;
   const hasClip=item.has_clip||item.preserved_clip;
   const useClip=hasClip&&!clipError&&!!clipUrl&&!showStill;
-  const source=candidate&&!showStill?'clip':box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
+  const candidate=useClip?decoded:undefined;
+  const source=candidate?'clip':box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const sourceKey=candidate?'clip:'+Math.round(candidate.offset*1000):source==='chosen'?'chosen:'+item.photo_version:source;
   const saved=gallery.find(p=>p.source_key===sourceKey);
   const photoSrc=candidate?'data:image/jpeg;base64,'+candidate.jpeg
@@ -248,14 +249,14 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     <div ref={stage} className={"observation-media-stage"+(expanded?" media-expanded":"")}>
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
       {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
-        :<img className="dialog-photo" src={showStill?(item.photo_version?base+'/photo?v='+item.photo_version:base+'/snapshot?height=1080&bbox='+box):photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
+        :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
       {hasClip&&clipUrl&&<video className="dialog-video" ref={video} controls playsInline preload="auto" src={clipUrl} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
         onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration)&&v.duration>0){setClipDuration(v.duration);}}}
         onLoadedData={()=>{setReady(true);updateFrame();}}
-        onPlay={()=>{setPlaying(true);setCandidate(undefined);}}
+        onPlay={()=>{setPlaying(true);setCandidate(undefined);setSeekingFrame(false);}}
         onPause={()=>{setPlaying(false);updateFrame();}}
         onSeeking={()=>{setCandidate(undefined);setSeekingFrame(true);}}
-        onSeeked={updateFrame}
+        onSeeked={()=>{setSeekingFrame(false);updateFrame();}}
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
         onEnded={()=>{setPlaying(false);updateFrame();}}
         onError={()=>{setClipError(true);setReady(false);}}/>}
@@ -267,7 +268,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
       {hasClip&&clipUrl&&!clipError&&<Button variant="subtle" color="gray" size="compact-sm" onClick={()=>{if(!showStill){video.current?.pause();setCandidate(undefined);}else{updateFrame();}setShowStill(v=>!v);}}>{showStill?'Back to recording':'Original photograph'}</Button>}
       {!useClip&&!candidate&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id||!!item.photo_version} onChange={e=>setBox(e.currentTarget.checked)}/>}
       {useClip&&<Tooltip label="Download video"><ActionIcon variant="subtle" color="gray" aria-label="Download video" disabled={!ready||mediaBusy} onClick={()=>void exportCurrent(false,true)}><IconDownload size={19}/></ActionIcon></Tooltip>}
-      <MediaToolbar hearted={!!saved} onHeart={()=>void toggleHeart()} onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} busy={mediaBusy} disabled={useClip?playing||seekingFrame||!candidate:photoError} allowShare={allowShare}/>
+      <MediaToolbar hearted={!!saved} onHeart={()=>void toggleHeart()} onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} fullscreenDisabled={useClip?!ready:photoError} busy={mediaBusy} disabled={useClip?playing||seekingFrame||!candidate:photoError} allowShare={allowShare}/>
     </Group>
     {hasClip&&<Stack gap={6} className="observation-filmstrip">
       <Group justify="space-between" gap="xs" wrap="nowrap">
