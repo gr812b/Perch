@@ -59,10 +59,11 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
   const base='/api/journal/'+item.id;
   const hasClip=item.has_clip||item.preserved_clip;
+  const playbackPreserved=useRef(item.preserved_clip).current;
   const useClip=hasClip&&!clipError&&!showStill;
   const stillSource=box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const stillKey=stillSource==='chosen'?'chosen:'+item.photo_version:stillSource;
-  const frameSource=item.preserved_clip?'clip':'vod';
+  const frameSource=playbackPreserved?'clip':'vod';
   const sourceKey=useClip?frameSource+':'+Math.round(playhead*1000):stillKey;
   const saved=gallery.find(p=>p.source_key===sourceKey);
   const photoSrc=box?base+'/snapshot?height=1080&bbox=true'
@@ -79,7 +80,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     void Promise.resolve(api.GET('/api/gallery',{params:{query:{observation_id:item.id,limit:100}}})).then(r=>{if(active&&r?.data)setGallery(r.data.items);}).catch(()=>{});
     return()=>{active=false;};
   },[item.id]);
-  useRecordingSource(video,base,hasClip,item.preserved_clip,retry,()=>{
+  useRecordingSource(video,base,hasClip,playbackPreserved,retry,()=>{
     setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);
   },onUnauthorized);
 
@@ -213,16 +214,16 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     </Group>
     {coverEdit&&useClip&&<Group className="cover-edit-panel" justify="space-between" gap="sm">
       <Text size="sm" fw={500}>Seek to the frame you want as the cover.</Text>
-      <Textarea label="Notes" placeholder="Add a note..." value={note} maxLength={4000} onChange={e=>setNote(e.currentTarget.value)} autosize minRows={2}/>
+      <Group gap="xs"><Button size="xs" variant="default" onClick={()=>setCoverEdit(false)}>Cancel</Button><Button size="xs" disabled={photoDisabled} loading={busy} onClick={()=>void saveCover()}>Save cover</Button></Group>
+    </Group>}
+    <Textarea label="Notes" placeholder="Add a note..." value={note} maxLength={4000} onChange={e=>setNote(e.currentTarget.value)} autosize minRows={2}/>
     {note!==item.note&&<Group justify="end"><Button size="xs" loading={busy} onClick={()=>void action('edit',{note})}>Save note</Button></Group>}
     <Button size="compact-sm" variant="subtle" color="gray" onClick={()=>setAdvanced(v=>!v)} style={{alignSelf:'flex-start'}}>{advanced?'Hide detection details':'Detection details'}</Button>
     <Collapse in={advanced}><Stack gap="xs">
-<Group gap="xs"><Button size="xs" variant="default" onClick={()=>setCoverEdit(false)}>Cancel</Button><Button size="xs" disabled={photoDisabled} loading={busy} onClick={()=>void saveCover()}>Save cover</Button></Group>
-    </Group>}
-    <Group gap="xs">
-      <Button size="xs" variant="default" disabled={busy||item.preserved_frame} onClick={()=>void action('frame')}>{item.preserved_frame?'Original photo saved':'Keep original photo'}</Button>
-      <Button size="xs" variant="default" disabled={busy||item.preserved_clip||item.end==null||!item.has_clip} onClick={()=>void action('clip')}>{item.preserved_clip?'Video saved':'Keep video'}</Button>
-    </Group>
+      <Group gap="xs">
+        <Button size="xs" variant="default" disabled={busy||item.preserved_frame} onClick={()=>void action('frame')}>{item.preserved_frame?'Original photo saved':'Keep original photo'}</Button>
+        <Button size="xs" variant="default" disabled={busy||item.preserved_clip||item.end==null||!item.has_clip} onClick={()=>void action('clip')}>{item.preserved_clip?'Video saved':'Keep video'}</Button>
+      </Group>
       <Text size="xs" c="dimmed">Provider: {item.provider_species??'Unknown'} · {item.model??'Unreported model'}</Text>
       <Text size="xs" c="dimmed">Species score: {item.species_score==null?'—':Math.round(item.species_score*100)+'%'} · Detection: {item.detection_score==null?'—':Math.round(item.detection_score*100)+'%'}</Text>
       <TextInput label="Correct species" value={species} maxLength={160} onChange={e=>setSpecies(e.currentTarget.value)}/>
