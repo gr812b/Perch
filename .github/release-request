@@ -1,1 +1,1 @@
-Publish unified viewer and history (PR #9, bd69f6c2383ca968507f40d62109573678b8399f). Full validation 48723669403 passed.
+Publish progressive viewer and gallery (PR #10, 7e50b6dbd5695a7ec31c7cd81015d05318b496a3). Full validation and actual browser acceptance 48825714757 passed.
