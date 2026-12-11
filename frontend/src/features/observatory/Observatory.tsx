@@ -13,6 +13,7 @@ import { api } from '../../api/client';
 const mutation={'X-Perch-Request':'1'};
 export function Observatory(){
   const [session,setSession]=useState<'loading'|'signed-in'|'signed-out'|'unconfigured'|'error'>('loading');
+  const [allowShare,setAllowShare]=useState(false);
   const [password,setPassword]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -27,6 +28,7 @@ export function Observatory(){
     try{
       const r=await api.GET('/api/session');
       if(!r.data)throw new Error();
+      setAllowShare(!!r.data.sharing_allowed);
       setSession(!r.data.configured?'unconfigured':r.data.authenticated?'signed-in':'signed-out');
     }catch{setSession('error');}
   },[]);
@@ -36,7 +38,7 @@ export function Observatory(){
     try{
       const r=await api.POST('/api/session',{body:{password},headers:mutation});
       if(!r.data?.authenticated)throw new Error();
-      setPassword('');setSession('signed-in');
+      setAllowShare(!!r.data.sharing_allowed);setPassword('');setSession('signed-in');
     }catch{setError('Could not sign in. Check your password.');}
     finally{setBusy(false);}
   }
@@ -81,9 +83,9 @@ export function Observatory(){
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
       {tab==='Today'&&<HomePage layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Journal'&&<ObservationsPage initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
-      {tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized}/>}
+      {tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
-      <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized}/>
+      <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare}/>
     </AppShell.Main>
   </AppShell>;
 }
