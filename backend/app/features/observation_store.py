@@ -50,6 +50,8 @@ class Observation(BaseModel):
     has_clip: bool
     preserved_frame: bool = False
     preserved_clip: bool = False
+    title: str | None = None
+    photo_version: str | None = None
 
 
 def canonical(value):
@@ -70,7 +72,7 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 1:
+            if version > 2:
                 raise RuntimeError("Database newer than this release; restore matching backup")
             if version == 0:
                 db.executescript("""
@@ -110,6 +112,18 @@ class Store:
                     digest TEXT PRIMARY KEY, expires REAL NOT NULL, auth_version TEXT NOT NULL
                 );
                 PRAGMA user_version=1;
+                COMMIT;
+                """)
+            if version < 2:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE observations ADD COLUMN title TEXT;
+                CREATE TABLE chosen_photos (
+                    observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
+                    clip_offset REAL NOT NULL, selected_at REAL NOT NULL,
+                    digest TEXT NOT NULL, data BLOB NOT NULL, thumbnail BLOB NOT NULL
+                );
+                PRAGMA user_version=2;
                 COMMIT;
                 """)
 
@@ -192,13 +206,13 @@ class Store:
         if favorite:
             where.append("favorite=1")
         with self.connect() as db:
-            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE " + " AND ".join(where)
+            rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE " + " AND ".join(where)
                               + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
             return [self.observation(row) for row in rows]
 
     def get(self, site, oid):
         with self.connect() as db:
-            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE site=? AND id=? AND hidden=0",
+            row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
             return self.observation(row) if row else None
 
@@ -220,7 +234,7 @@ class Store:
                            + " WHERE id=?", (*updates.values(), oid))
                 db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
                            (oid, time.time(), canonical(changes)))
-            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip FROM observations WHERE id=?", (oid,)).fetchone())
+            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version FROM observations WHERE id=?", (oid,)).fetchone())
 
     def stats(self, site):
         with self.connect() as db:
@@ -271,6 +285,54 @@ class Store:
                     "preserved_frame": dict(frame) if frame else None,
                     "preserved_clip": dict(clip) if clip else None}
 
+    def chosen_photo(self, oid, thumbnail=False):
+        with self.connect() as db:
+            column = "thumbnail" if thumbnail else "data"
+            row = db.execute(f"SELECT {column} FROM chosen_photos WHERE observation_id=?", (oid,)).fetchone()
+            return bytes(row[0]) if row else None
+
+    def choose_photo(self, site, oid, offset, data, thumbnail, budget):
+        digest = hashlib.sha256(data).hexdigest()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM observations WHERE site=? AND id=? AND hidden=0",
+                              (site, oid)).fetchone():
+                raise LookupError("Observation not found")
+            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos WHERE observation_id!=?", (oid,)).fetchone()[0]
+            if used + len(data) + len(thumbnail) > budget:
+                raise ValueError("Photo storage budget reached")
+            db.execute("""
+                INSERT INTO chosen_photos VALUES (?,?,?,?,?,?)
+                ON CONFLICT(observation_id) DO UPDATE SET clip_offset=excluded.clip_offset,
+                    selected_at=excluded.selected_at,digest=excluded.digest,data=excluded.data,
+                    thumbnail=excluded.thumbnail
+            """, (oid, offset, time.time(), digest, data, thumbnail))
+            db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
+                       (oid, time.time(), canonical({"chosen_photo": digest, "clip_offset": offset})))
+
+    def activity_rows(self, site, start, end):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT observed_at, CASE WHEN corrected THEN corrected_species ELSE provider_species END AS species,
+                       COUNT(*) AS captures
+                FROM observations WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
+                GROUP BY observed_at, species ORDER BY observed_at
+            """, (site, start, end))
+            return [dict(row) for row in rows]
+
+    def timeline(self, site, start, end, limit=5001):
+        with self.connect() as db:
+            rows = db.execute("""
+                SELECT id, title, observed_at, start, end,
+                       CASE WHEN corrected THEN corrected_species ELSE provider_species END AS species
+                FROM observations WHERE site=? AND hidden=0 AND (
+                    (observed_at>=? AND observed_at<?)
+                    OR (start IS NOT NULL AND end IS NOT NULL AND start<? AND end>?)
+                ) ORDER BY observed_at,id LIMIT ?
+            """, (site, start, end, end, start, limit)).fetchall()
+            return [dict(row) for row in rows]
+
     def frame(self, oid):
         with self.connect() as db:
             row = db.execute("SELECT * FROM frames WHERE observation_id=?", (oid,)).fetchone()
@@ -283,6 +345,7 @@ class Store:
             if db.execute("SELECT 1 FROM frames WHERE observation_id=?", (oid,)).fetchone():
                 return
             used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos").fetchone()[0]
             if used + len(data) > budget:
                 raise ValueError("Frame preservation budget reached")
             db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",

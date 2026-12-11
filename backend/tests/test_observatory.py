@@ -1,5 +1,7 @@
 """Exercise durable provider, owner and media boundaries without network or datasets."""
+import base64
 import time
+from datetime import UTC, datetime
 
 import httpx
 from fastapi.testclient import TestClient
@@ -96,6 +98,8 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert client.get("/api/home", params=window).status_code == 401
         assert client.get(f"/api/journal/{oid}/frame").status_code == 401
         assert client.get(f"/api/journal/{oid}/snapshot").status_code == 401
+        assert client.get(f"/api/journal/{oid}/photo").status_code == 401
+        assert client.get("/api/statistics", params={"day": "2026-12-10", "timezone": "UTC"}).status_code == 401
         assert client.get(f"/api/journal/{oid}/clip").status_code == 401
         assert client.post("/api/session", json={"password": "owner-only"}).status_code == 403
         assert client.post("/api/session", headers=headers, json={"password": "wrong"}).status_code == 401
@@ -114,6 +118,28 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert data["species"] == 0
         assert sum(data["activity"]) == 1 and len(data["activity"]) == 4
         assert data["recent"][0]["id"] == data["saved"][0]["id"] == oid
+        # A user title and chosen photo are separate from species and evidence.
+        edit = client.patch(f"/api/journal/{oid}", headers=headers, json={"title": "Breakfast visitor"})
+        assert edit.status_code == 200 and edit.json()["title"] == "Breakfast visitor"
+        assert edit.json()["species"] is None
+        jpeg = b"\xff\xd8\xfffake-jpeg\xff\xd9"
+        encoded = base64.b64encode(jpeg).decode()
+        body = {"clip_offset": 3.5, "jpeg": encoded, "thumbnail": encoded}
+        assert client.post(f"/api/journal/{oid}/photo", json=body).status_code == 403
+        assert client.post(f"/api/journal/{oid}/photo", headers=headers, json={**body, "jpeg": "bad!"}).status_code == 400
+        selected = client.post(f"/api/journal/{oid}/photo", headers=headers, json=body)
+        assert selected.status_code == 200 and selected.json()["photo_version"]
+        assert client.get(f"/api/journal/{oid}/photo?thumbnail=true").content == jpeg
+        assert store.frame(oid)["data"] == b"frame"
+        assert store.evidence("lab", oid)["revisions"][0]["payload"] == {"source": "synthetic fixture"}
+        stats = client.get("/api/statistics", params={
+            "day": datetime.fromtimestamp(item.observed_at, UTC).date().isoformat(),
+            "timezone": "UTC", "days": 7,
+        })
+        assert stats.status_code == 200
+        assert stats.json()["timeline"][0]["title"] == "Breakfast visitor"
+        assert sum(sum(d["counts"]) for d in stats.json()["days"]) == 1
+        assert sum(stats.json()["profiles"][0]["counts"]) == 1
         assert client.get("/api/home", params={"start": 0, "end": 99999999}).status_code == 400
         def snapshot_response(request):
             assert request.url.path == "/api/events/1796880251.224623-jv0gwf/snapshot.jpg"
@@ -153,3 +179,30 @@ def test_coverage_union_and_time_order(tmp_path):
     first, second, third = store.list("lab")
     assert [first.observed_at, second.observed_at, third.observed_at] == [300, 200, 100]
     assert store.list("lab", before=second.id)[0].id == third.id
+
+
+def test_v1_migration_preserves_original_evidence_and_backup(tmp_path):
+    path = tmp_path / "journal.sqlite3"
+    store = Store(path)
+    oid = store.ingest(Capture(site="lab", provider="test", source_id="1", camera="backyard",
+                               observed_at=100, provider_species="Jay"), {"original": True})
+    store.preserve(oid, 100, "image/jpeg", b"original", 1000)
+    # Reconstruct the actual v1 shape, then exercise the real startup migration.
+    with store.connect() as db:
+        db.execute("DROP TABLE chosen_photos")
+        db.execute("ALTER TABLE observations DROP COLUMN title")
+        db.execute("PRAGMA user_version=1")
+    migrated = Store(path)
+    assert migrated.get("lab", oid).title is None
+    migrated.edit("lab", oid, {"title": "Morning jay"})
+    migrated.choose_photo("lab", oid, 1.5, b"new", b"thumb", 1000)
+    assert migrated.frame(oid)["data"] == b"original"
+    assert migrated.chosen_photo(oid, True) == b"thumb"
+    assert migrated.evidence("lab", oid)["revisions"][0]["payload"] == {"original": True}
+    backup = tmp_path / "backup.sqlite3"
+    migrated.backup(backup)
+    from app.features.observation_admin import validate
+    validate(backup)
+    restored = Store(backup)
+    assert restored.get("lab", oid).title == "Morning jay"
+    assert restored.chosen_photo(oid) == b"new"

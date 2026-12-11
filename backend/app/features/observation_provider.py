@@ -4,6 +4,7 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -47,6 +48,8 @@ class Settings:
 class Upstream:
     def __init__(self, settings, client=None):
         self.settings = settings
+        self.thumbnail_cache = OrderedDict()
+        self.thumbnail_lock = threading.Lock()
         self.client = client or httpx.Client(timeout=httpx.Timeout(30, connect=5),
                                              follow_redirects=False, trust_env=False,
                                              limits=httpx.Limits(max_connections=8, max_keepalive_connections=4))
@@ -110,6 +113,36 @@ class Upstream:
                                    params={"after": start, "before": end})
         response.raise_for_status()
         return response.json()
+
+    def thumbnail(self, path, cacheable):
+        # Private, process-local bounded cache; no files or public browser cache.
+        now = time.monotonic()
+        if cacheable:
+            with self.thumbnail_lock:
+                cached = self.thumbnail_cache.get(path)
+                if cached and now - cached[0] < 120:
+                    self.thumbnail_cache.move_to_end(path)
+                    return cached[1]
+                self.thumbnail_cache.pop(path, None)
+        with self.client.stream("GET", self.settings.frigate + path) as response:
+            response.raise_for_status()
+            if response.headers.get("content-type", "").split(";")[0] != "image/jpeg":
+                raise ValueError("Unexpected thumbnail format")
+            data = bytearray()
+            for chunk in response.iter_bytes():
+                data.extend(chunk)
+                if len(data) > 1024**2:
+                    raise ValueError("Thumbnail too large")
+        if not data:
+            raise ValueError("Empty thumbnail")
+        result = bytes(data)
+        if cacheable and len(result) <= 256 * 1024:
+            with self.thumbnail_lock:
+                self.thumbnail_cache[path] = (now, result)
+                self.thumbnail_cache.move_to_end(path)
+                while len(self.thumbnail_cache) > 128:
+                    self.thumbnail_cache.popitem(last=False)
+        return result
 
     def media(self, path, range_header=None):
         headers = {"Accept-Encoding": "identity"}
