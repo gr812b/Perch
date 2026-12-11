@@ -1,11 +1,11 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { afterEach, expect, test, vi } from 'vitest';
 import { api } from '../../api/client';
 import { ObservationsPage } from './ObservationsPage';
 import { StatisticsPage, timelineLanes } from './StatisticsPage';
 import { GalleryPage } from './GalleryPage';
-import { ObservationDialog, filmstripOffsets } from './ObservationDialog';
+import { ObservationDialog } from './ObservationDialog';
 import type { Observation } from './ObservationMedia';
 
 vi.mock('../../api/client', () => ({api:{GET:vi.fn(),PATCH:vi.fn(),DELETE:vi.fn(),POST:vi.fn()}}));
@@ -68,53 +68,60 @@ test('timeline zoom excludes outside events and clips intersecting tracks',()=>{
   expect(rows[0].entries[1].hasInterval).toBe(false);
 });
 
-test('filmstrip covers the entire clip and is present before media loads',()=>{
-  const offsets=filmstripOffsets(120);
-  expect(offsets).toHaveLength(7);
-  expect(offsets[0]).toBe(0);
-  expect(offsets[6]).toBeCloseTo(119.95);
-  render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
-  expect(screen.getByText('Photographs')).toBeTruthy();
-  expect(screen.getAllByRole('button',{name:/Frame [1-7] loading/})).toHaveLength(7);
-});
-
 test('gallery opens an independent saved photograph and links to its observation',async()=>{
   const photo={id:21,observation_id:7,digest:'abc',source_key:'clip:5000',clip_offset:5,saved_at:1234,media_type:'image/jpeg',bytes:100,observed_at:1234,title:'Morning jay',species:'Jay'};
-  get.mockImplementation(async path=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:{items:[photo],next_before:null},response:new Response()} as never));
+  get.mockImplementation(async path=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:{items:[photo,{...photo,id:22,title:'Evening jay'}],next_before:null},response:new Response()} as never));
   const open=vi.fn();
   render(<MantineProvider><GalleryPage onOpen={open} onUnauthorized={vi.fn()}/></MantineProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'Open Morning jay 21'}));
   expect(await screen.findByRole('button',{name:'Download'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'Share'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'Fullscreen'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Next photograph'}));
+  expect(await within(screen.getByRole('dialog')).findByRole('img',{name:'Evening jay'})).toBeTruthy();
+  fireEvent.keyDown(window,{key:'ArrowLeft'});
+  expect(await within(screen.getByRole('dialog')).findByRole('img',{name:'Morning jay'})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Open observation'}));
   expect(open).toHaveBeenCalledWith(7);
 });
 
-test('filmstrip seeks only the visible player and background sampling does not reset it',async()=>{
-  const bytes=new Uint8Array([1,2,3]);
-  vi.stubGlobal('fetch',vi.fn(async()=>({ok:true,status:200,body:{getReader:()=>{let sent=false;return {read:async()=>sent?{done:true}:{done:false,value:(sent=true,bytes)},cancel:async()=>{}};}}})));
-  const OriginalURL=URL;
-  vi.stubGlobal('URL',class extends OriginalURL {static createObjectURL(){return 'blob:test-clip';}static revokeObjectURL(){}});
+test('recording controls remain mounted while seeking; save a frame and edit cover explicitly',async()=>{
   vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
+  vi.spyOn(HTMLMediaElement.prototype,'load').mockImplementation(()=>{});
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:()=>{}} as never);
   vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,abc');
-  render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
+  const photo={id:21,observation_id:7,digest:'abc',source_key:'clip:12500',clip_offset:12.5,saved_at:1234,media_type:'image/jpeg',bytes:100,observed_at:1234,title:'Morning jay',species:'Jay'};
+  get.mockResolvedValue({data:{items:[],next_before:null},response:new Response()} as never);
+  const post=vi.mocked(api.POST);
+  post.mockResolvedValue({data:photo,response:new Response()} as never);
+  render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true,preserved_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
   const player=await screen.findByLabelText('Observation video') as HTMLVideoElement;
-  const sampler=document.querySelector('.filmstrip-sampler') as HTMLVideoElement;
-  for(const v of [player,sampler]){
-    Object.defineProperties(v,{duration:{value:60},readyState:{value:2},paused:{value:true},seeking:{value:false},videoWidth:{value:1920},videoHeight:{value:1080}});
-  }
-  fireEvent.loadedMetadata(player);
+  expect(player.getAttribute('poster')).toContain('/photo');
+  expect(player.getAttribute('src')).toBe('/api/journal/7/clip');
+  const save=screen.getByRole('button',{name:'Save photo'}) as HTMLButtonElement;
+  expect(save.disabled).toBe(true);
+  expect(screen.queryByRole('button',{name:'Save cover'})).toBeNull();
+  expect(document.querySelectorAll('video')).toHaveLength(1);
+  Object.defineProperties(player,{duration:{value:60},readyState:{value:2,configurable:true},paused:{value:true},seeking:{value:false,configurable:true},videoWidth:{value:1920},videoHeight:{value:1080}});
   fireEvent.loadedData(player);
-  fireEvent.loadedData(sampler);
-  await waitFor(()=>expect(screen.getByRole('button',{name:'Select frame 0:00'})).toBeTruthy());
-  await act(async()=>{fireEvent.seeked(sampler);});
-  const second=await screen.findByRole('button',{name:'Select frame 0:09'});
-  fireEvent.click(second);
-  expect(player.currentTime).toBeCloseTo(59.95/6);
+  expect(save.disabled).toBe(false);
+  player.currentTime=12.5;
+  fireEvent.seeking(player);
+  expect(save.disabled).toBe(true);
   fireEvent.seeked(player);
-  await act(async()=>{fireEvent.seeked(sampler);});
-  expect(player.currentTime).toBeCloseTo(59.95/6);
-  expect((screen.getByRole('button',{name:'Save to gallery'}) as HTMLButtonElement).disabled).toBe(false);
+  expect(save.disabled).toBe(false);
+  expect(screen.getByRole('button',{name:'Save photo'})).toBe(save);
+  fireEvent.click(save);
+  await screen.findByRole('button',{name:'Saved to Gallery'});
+  expect(post).toHaveBeenCalledWith('/api/journal/{oid}/gallery',expect.objectContaining({body:expect.objectContaining({source:'clip',clip_offset:12.5,jpeg:'abc'})}));
+  expect(screen.getByText('Photo saved to Gallery')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Change cover'}));
+  const cover=screen.getByRole('button',{name:'Save cover'}) as HTMLButtonElement;
+  fireEvent.seeking(player);
+  expect(cover.disabled).toBe(true);
+  fireEvent.seeked(player);
+  expect(cover.disabled).toBe(false);
+  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+  await waitFor(()=>expect(screen.queryByRole('button',{name:'Save cover'})).toBeNull());
+  post.mockReset();
 });

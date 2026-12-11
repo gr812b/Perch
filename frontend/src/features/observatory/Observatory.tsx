@@ -20,6 +20,7 @@ export function Observatory(){
   const [tab,setTab]=useState<'Today'|'Journal'|'Explore'|'Gallery'>('Today');
   const [navOpen,setNavOpen]=useState(false);
   const [revision,setRevision]=useState(0);
+  const [galleryRevision,setGalleryRevision]=useState(0);
   const [initialFavorites,setInitialFavorites]=useState(false);
   const [selected,setSelected]=useState<Observation>();
   const openToken=useRef(0);
@@ -83,9 +84,9 @@ export function Observatory(){
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
       {tab==='Today'&&<HomePage layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Journal'&&<ObservationsPage initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
-      {tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare}/>}
+      {tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare} revision={galleryRevision}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
-      <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare}/>
+      <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare} onGalleryChanged={()=>setGalleryRevision(v=>v+1)}/>
     </AppShell.Main>
   </AppShell>;
 }
