@@ -122,18 +122,18 @@ body { background: var(--paper); color: var(--ink); }
 .timeline-inner { min-width:0; padding:0 4px 0 0; }
 .timeline-row { display:grid; grid-template-columns:minmax(70px,clamp(85px,16%,155px)) minmax(0,1fr); gap:14px; align-items:center; }
 .timeline-species { overflow:hidden; text-overflow:ellipsis; padding:6px 0; }
-.timeline-track { position:relative; border-bottom:1px solid #2d3035; }
+.timeline-track { position:relative; overflow:hidden; border-bottom:1px solid #2d3035; }
 .timeline-gridline { position:absolute; height:100%; top:0; border-left:1px dashed #35383e; }
 .timeline-event { position:absolute; height:12px; min-width:4px; padding:0; border:0; border-radius:2px; cursor:pointer; transform:translateX(-1px); }
 .timeline-event.point { width:5px !important; border-radius:50%; }
-.timeline-event:hover,.timeline-event:focus-visible { outline:2px solid #f0f1f3; outline-offset:2px; z-index:2; }
+.timeline-event:hover,.timeline-event:focus-visible { outline:2px solid #f0f1f3; outline-offset:-1px; z-index:2; }
 .timeline-axis { height:32px; position:relative; }
 .timeline-axis span { position:absolute; top:8px; transform:translateX(-50%); color:var(--mantine-color-dimmed); font-size:11px; white-space:nowrap; }
 .timeline-axis span:first-child { transform:none; }
 .timeline-axis span:last-child { transform:translateX(-100%); }
 .heatmap-inner { min-width:0; }
 .heatmap-row { display:grid; grid-template-columns:clamp(60px,13%,100px) repeat(24,minmax(0,1fr)); align-items:center; gap:4px; margin-bottom:4px; }
-.heatmap-day { border:0; background:none; color:var(--mantine-color-dimmed); font:inherit; text-align:left; font-size:12px; cursor:pointer; padding:0; }
+.heatmap-day { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border:0; background:none; color:var(--mantine-color-dimmed); font:inherit; text-align:left; font-size:12px; cursor:pointer; padding:0; }
 .heatmap-day:hover { color:var(--ink); }
 .heatmap-cell { min-width:0; border:0; border-radius:3px; aspect-ratio:1; max-height:28px; padding:0; cursor:pointer; }
 .heatmap-cell:hover,.heatmap-cell:focus-visible { outline:2px solid #e0e5e5; outline-offset:1px; }
