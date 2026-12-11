@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionIcon, Alert, Button, Checkbox, Group, Loader, Modal, Select, Stack, Text, Title } from '@mantine/core';
-import { IconDownload, IconHeart, IconShare2, IconX } from '@tabler/icons-react';
+import { IconDownload, IconHeart, IconShare2, IconX, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 import { MediaToolbar, downloadBlob, expandMedia, exportPhoto, readMedia } from './MediaToolbar';
@@ -21,6 +21,9 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
   const [view,setView]=useState<Photo>();
   const [busy,setBusy]=useState(false);
   const [expanded,setExpanded]=useState(false);
+  const [fullLoaded,setFullLoaded]=useState(false);
+  const [fullError,setFullError]=useState(false);
+  const touchStart=useRef<number|null>(null);
   const photoRef=useRef<HTMLDivElement>(null);
   const token=useRef(0);
   async function load(before?:number){
@@ -34,7 +37,8 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
       setRows(old=>before?[...old,...data.items.filter(p=>!old.some(x=>x.id===p.id))]:data.items);
       setCursor(data.next_before??null);
       if(species==='all')setOptions(old=>[...new Set([...old,...data.items.flatMap(p=>p.species?[p.species]:[])])].sort());
-    }catch{if(t===token.current)setError('Gallery could not be loaded.');}
+      return data.items;
+    }catch{if(t===token.current)setError('Gallery could not be loaded.');return [];}
     finally{if(t===token.current)setLoading(false);}
   }
   useEffect(()=>{setRows([]);setSelected([]);setCursor(null);void load();return()=>{token.current++;};},[species]);
@@ -49,7 +53,7 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
     try{
       const r=await api.DELETE('/api/gallery/{pid}',{params:{path:{pid:p.id}},headers:mutation});
       if(r.response.status===401){onUnauthorized();return;}if(!r.response.ok)throw Error();
-      setRows(old=>old.filter(x=>x.id!==p.id));setSelected(old=>old.filter(id=>id!==p.id));setView(undefined);
+      setRows(old=>old.filter(x=>x.id!==p.id));setSelected(old=>old.filter(id=>id!==p.id));setView(ordered[viewIndex+1]??ordered[viewIndex-1]);
     }catch{setError('Could not remove photograph.');}finally{setBusy(false);}
   }
   async function exportOne(p:Photo,share:boolean){
@@ -74,11 +78,43 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
       downloadBlob(await response.blob(),'Perch-photos.zip');
     }catch{setError('Could not export selection. Try selecting fewer photographs.');}finally{setBusy(false);}
   }
-  const groups=new Map<string,Photo[]>();
-  for(const p of rows){
-    const day=new Date(p.observed_at*1000).toLocaleDateString(undefined,{month:'long',year:'numeric'});
-    if(!groups.has(day))groups.set(day,[]);groups.get(day)!.push(p);
+  const groups=useMemo(()=>{
+    const result=new Map<string,Photo[]>();
+    for(const p of rows){
+      const day=new Date(p.observed_at*1000).toLocaleDateString(undefined,{month:'long',year:'numeric'});
+      if(!result.has(day))result.set(day,[]);result.get(day)!.push(p);
+    }
+    return result;
+  },[rows]);
+  const ordered=useMemo(()=>Array.from(groups.values()).flat(),[groups]);
+  const viewIndex=view?ordered.findIndex(p=>p.id===view.id):-1;
+  const previous=viewIndex>0;
+  const next=viewIndex>=0&&(viewIndex<ordered.length-1||cursor!=null);
+  useEffect(()=>{setFullLoaded(false);setFullError(false);setError('');},[view?.id]);
+  function closeView(){
+    setView(undefined);setExpanded(false);
   }
+  async function navigate(direction:number){
+    if(busy||viewIndex<0)return;
+    const target=ordered[viewIndex+direction];
+    if(target){setView(target);return;}
+    if(direction>0&&cursor!=null&&!loading){
+      const more=await load(cursor);
+      const first=more?.find(p=>!rows.some(old=>old.id===p.id));
+      if(first)setView(current=>current?.id===view?.id?first:current);
+    }
+  }
+  useEffect(()=>{
+    if(!view)return;
+    function onKey(event:KeyboardEvent){
+      if(event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+      if(event.key==='ArrowLeft'||event.key==='ArrowRight'){
+        event.preventDefault();void navigate(event.key==='ArrowLeft'?-1:1);
+      }
+    }
+    window.addEventListener('keydown',onKey);
+    return()=>window.removeEventListener('keydown',onKey);
+  },[view?.id,viewIndex,ordered,cursor,loading,busy]);
   return <div className="gallery-page">
     <Group justify="space-between" mb="lg"><Title order={1} size="h2">Gallery</Title><Group gap="xs"><Select size="sm" aria-label="Gallery species" value={species} onChange={v=>setSpecies(v??'all')} data={[{value:'all',label:'All species'},...options.map(value=>({value,label:value}))]}/><Button variant="default" onClick={()=>{setSelecting(v=>!v);setSelected([]);}}>{selecting?'Done':'Select'}</Button></Group></Group>
     {error&&<Alert color="red" mb="md">{error}</Alert>}
@@ -95,10 +131,34 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
     {!loading&&!rows.length&&!error&&<Stack align="center" py={64} gap="sm"><IconHeart size={36} stroke={1.4}/><Title order={2} size="h4">Your favorite photographs</Title><Text c="dimmed" size="sm">Heart a photograph in any observation to keep it here.</Text></Stack>}
     {loading&&<Group justify="center" p="md"><Loader size="sm"/></Group>}
     {cursor!=null&&<Group justify="center"><Button loading={loading} variant="default" onClick={()=>void load(cursor)}>Load more</Button></Group>}
-    <Modal opened={!!view} onClose={()=>{setView(undefined);setExpanded(false);}} title={view?title(view):'Photograph'} size="min(1000px,96vw)" centered radius="md">
-      {view&&<Stack gap="sm">{error&&<Alert color="red">{error}</Alert>}<div ref={photoRef} className={'gallery-viewer'+(expanded?' media-expanded':'')}>{expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX/></ActionIcon>}<img src={image(view)} alt={title(view)}/></div>
-        <Group justify="space-between"><Text size="xs" c="dimmed">{new Date(view.observed_at*1000).toLocaleString()}</Text><MediaToolbar hearted onHeart={()=>void remove(view)} onDownload={()=>void exportOne(view,false)} onShare={()=>void exportOne(view,true)} onFullscreen={()=>void expandMedia(photoRef.current).then(ok=>{if(!ok)setExpanded(v=>!v);})} busy={busy} allowShare={allowShare}/></Group>
-        <Button variant="default" onClick={()=>{const id=view.observation_id;setView(undefined);setExpanded(false);onOpen(id);}}>Open observation</Button></Stack>}
+    <Modal opened={!!view} onClose={closeView} fullScreen withCloseButton={false} title="Gallery photograph"
+      padding={0} classNames={{content:'gallery-lightbox-content',header:'gallery-lightbox-hidden-header',body:'gallery-lightbox-body'}} transitionProps={{duration:120}}>
+      {view&&<div className="gallery-lightbox">
+        <header className="gallery-lightbox-header">
+          <div className="gallery-lightbox-caption"><Text fw={550} truncate>{title(view)}</Text>
+            <Text size="xs" c="dimmed">{new Date(view.observed_at*1000).toLocaleString()}</Text></div>
+          <Text size="sm" c="dimmed" className="gallery-lightbox-count">{viewIndex+1} / {ordered.length}{cursor!=null?'+':''}</Text>
+          <ActionIcon variant="subtle" color="gray" size="xl" aria-label="Close photograph" onClick={closeView}><IconX size={24}/></ActionIcon>
+        </header>
+        {error&&<Alert color="red" mx="md">{error}</Alert>}
+        <div ref={photoRef} className={'gallery-lightbox-stage'+(expanded?' media-expanded':'')}
+          onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}}
+          onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;const end=e.changedTouches[0]?.clientX;if(start!=null&&end!=null&&Math.abs(end-start)>60)void navigate(end<start?1:-1);}}>
+          <img key={view.id+':preview'} src={image(view,true)} alt="" aria-hidden="true" className={'gallery-lightbox-preview'+(fullLoaded?' is-hidden':'')}/>
+          <img key={view.id} src={image(view)} alt={title(view)} className={'gallery-lightbox-image'+(fullLoaded?' is-loaded':'')}
+            onLoad={()=>setFullLoaded(true)} onError={()=>setFullError(true)}/>
+          {!fullLoaded&&!fullError&&<Loader className="gallery-lightbox-loader" size="sm"/>}
+          {fullError&&<Text className="gallery-lightbox-loader" size="xs" c="dimmed">Full-size photo unavailable</Text>}
+          <ActionIcon className="gallery-lightbox-arrow previous" variant="filled" color="dark" radius="xl" size={46} aria-label="Previous photograph" disabled={!previous||busy} onClick={()=>void navigate(-1)}><IconChevronLeft size={28}/></ActionIcon>
+          <ActionIcon className="gallery-lightbox-arrow next" variant="filled" color="dark" radius="xl" size={46} aria-label="Next photograph" disabled={!next||busy||loading} onClick={()=>void navigate(1)}><IconChevronRight size={28}/></ActionIcon>
+          {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX/></ActionIcon>}
+        </div>
+        <footer className="gallery-lightbox-footer">
+          <Button variant="subtle" color="gray" size="sm" onClick={()=>{const id=view.observation_id;closeView();onOpen(id);}}>Open observation</Button>
+          <MediaToolbar hearted onHeart={()=>void remove(view)} onDownload={()=>void exportOne(view,false)} onShare={()=>void exportOne(view,true)}
+            onFullscreen={()=>void expandMedia(photoRef.current).then(ok=>{if(!ok)setExpanded(v=>!v);})} busy={busy} allowShare={allowShare}/>
+        </footer>
+      </div>}
     </Modal>
   </div>;
 }
