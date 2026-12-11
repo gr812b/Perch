@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
-import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
-import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart } from '@tabler/icons-react';
+import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
+import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2 } from '@tabler/icons-react';
 import { useRecordingSource } from './useRecordingSource';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
@@ -62,7 +62,8 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   const useClip=hasClip&&!clipError&&!showStill;
   const stillSource=box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const stillKey=stillSource==='chosen'?'chosen:'+item.photo_version:stillSource;
-  const sourceKey=useClip?'clip:'+Math.round(playhead*1000):stillKey;
+  const frameSource=item.preserved_clip?'clip':'vod';
+  const sourceKey=useClip?frameSource+':'+Math.round(playhead*1000):stillKey;
   const saved=gallery.find(p=>p.source_key===sourceKey);
   const photoSrc=box?base+'/snapshot?height=1080&bbox=true'
     :item.photo_version?base+'/photo?v='+item.photo_version
@@ -95,7 +96,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     setMediaBusy(true);setError('');setFeedback('');
     try{
       const frame=useClip?currentFrame():undefined;
-      const key=frame?'clip:'+Math.round(frame.offset*1000):stillKey;
+      const key=frame?frameSource+':'+Math.round(frame.offset*1000):stillKey;
       const existing=gallery.find(p=>p.source_key===key);
       if(existing){
         const r=await api.DELETE('/api/gallery/{pid}',{params:{path:{pid:existing.id}},headers:mutation});
@@ -112,7 +113,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
           const ctx=canvas.getContext('2d');if(!ctx)throw Error();ctx.drawImage(image,0,0,canvas.width,canvas.height);
           thumbnail=canvas.toDataURL('image/jpeg',.75).split(',')[1];
         }
-        const r=await api.POST('/api/journal/{oid}/gallery',{params:{path:{oid:item.id}},headers:mutation,body:{source:frame?'clip':stillSource,clip_offset:frame?.offset,jpeg:frame?.full,thumbnail,version:!frame&&stillSource==='chosen'?item.photo_version:undefined}});
+        const r=await api.POST('/api/journal/{oid}/gallery',{params:{path:{oid:item.id}},headers:mutation,body:{source:frame?frameSource:stillSource,clip_offset:frame?.offset,jpeg:frame?.full,thumbnail,version:!frame&&stillSource==='chosen'?item.photo_version:undefined}});
         if(r.response.status===401){onUnauthorized();return;}
         if(!r.data)throw Error();setGallery(old=>[r.data!,...old.filter(p=>p.id!==r.data!.id)]);
         setFeedback('Photo saved to Gallery');
@@ -200,12 +201,14 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
         disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':'Save photo'}</Button>
       <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} fullscreenDisabled={useClip?false:photoError} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
     </Group>
-    <Text className="photo-save-feedback" size="xs" c="dimmed" role="status">{feedback||'\u00a0'}</Text>
+    <Text className="photo-save-feedback" size="xs" role="status">{feedback||'\u00a0'}</Text>
     <Group gap="xs" className="observation-secondary-actions">
-      {hasClip&&<Button size="xs" variant="subtle" color="gray" leftSection={<IconDownload size={15}/>} onClick={()=>void exportCurrent(false,true)}>Download video</Button>}
-      {hasClip&&allowShare&&<Button size="xs" variant="subtle" color="gray" disabled={mediaBusy} onClick={()=>void exportCurrent(true,true)}>Share video</Button>}
+      {useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
       {hasClip&&!clipError&&<Button size="xs" variant="subtle" color="gray" onClick={toggleStill}>{showStill?'Back to video':'Original photo'}</Button>}
-      {useClip&&!coverEdit&&<Button size="xs" variant="subtle" color="gray" onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
+      {hasClip&&<Menu position="bottom-end" withinPortal={false}><Menu.Target><ActionIcon variant="subtle" color="gray" aria-label="Video options" ml="auto"><IconDots size={19}/></ActionIcon></Menu.Target><Menu.Dropdown>
+        <Menu.Item leftSection={<IconDownload size={16}/>} onClick={()=>void exportCurrent(false,true)}>Download video</Menu.Item>
+        {allowShare&&<Menu.Item leftSection={<IconShare2 size={16}/>} disabled={mediaBusy} onClick={()=>void exportCurrent(true,true)}>Share video</Menu.Item>}
+      </Menu.Dropdown></Menu>}
       {!useClip&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>setBox(e.currentTarget.checked)}/>}
     </Group>
     {coverEdit&&useClip&&<Group className="cover-edit-panel" justify="space-between" gap="sm">
