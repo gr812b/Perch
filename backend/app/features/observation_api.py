@@ -1,9 +1,13 @@
 """Authenticated observation API. Only known camera/record identifiers reach media upstreams."""
+import base64
+import binascii
 import math
 import re
 from contextlib import closing
+from datetime import date, datetime, time, timedelta
 from typing import Annotated
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -63,6 +67,7 @@ class Edit(BaseModel):
     reset_species: bool = False
     favorite: bool | None = None
     note: str | None = Field(default=None, max_length=4000)
+    title: str | None = Field(default=None, max_length=160)
 
     @model_validator(mode="after")
     def validate_edit(self):
@@ -89,6 +94,40 @@ class HomeSummary(BaseModel):
     activity: list[int]
     recent: list[Observation]
     saved: list[Observation]
+
+
+class TimelineEvent(BaseModel):
+    id: int
+    title: str | None
+    species: str | None
+    observed_at: float
+    start: float | None
+    end: float | None
+
+
+class ActivityDay(BaseModel):
+    day: str
+    counts: list[int]
+
+
+class DailyProfile(BaseModel):
+    species: str | None
+    counts: list[int]
+
+
+class Statistics(BaseModel):
+    start: float
+    end: float
+    timeline: list[TimelineEvent]
+    truncated: bool
+    days: list[ActivityDay]
+    profiles: list[DailyProfile]
+
+
+class ChosenPhoto(BaseModel):
+    clip_offset: float = Field(ge=0, le=86400, allow_inf_nan=False)
+    jpeg: str = Field(min_length=4, max_length=850000)
+    thumbnail: str = Field(min_length=4, max_length=100000)
 
 
 class Coverage(BaseModel):
@@ -151,6 +190,8 @@ def edit(oid: int, body: Edit, request: Request) -> Observation:
     changes = body.model_dump(exclude_unset=True)
     if isinstance(changes.get("species"), str):
         changes["species"] = changes["species"].strip()
+    if isinstance(changes.get("title"), str):
+        changes["title"] = changes["title"].strip() or None
     result = state.store.edit(state.settings.site, oid, changes)
     if result is None:
         raise HTTPException(404, "Observation not found")
@@ -190,6 +231,31 @@ def home(request: Request, start: float, end: float,
     return HomeSummary.model_validate(
         state.store.home_summary(state.settings.site, start, end, buckets)
     )
+
+
+@router.get("/statistics", dependencies=[Depends(auth)])
+def statistics(request: Request, day: date, timezone: Annotated[str, Query(max_length=100)],
+               days: Annotated[int, Query(ge=1, le=30)] = 7) -> Statistics:
+    try:
+        zone = ZoneInfo(timezone)
+        first = day - timedelta(days=days - 1)
+        start = datetime.combine(day, time.min, zone).timestamp()
+        end = datetime.combine(day + timedelta(days=1), time.min, zone).timestamp()
+        history = datetime.combine(first, time.min, zone).timestamp()
+    except (ZoneInfoNotFoundError, ValueError, OverflowError, OSError) as exc:
+        raise HTTPException(400, "Invalid date or time zone") from exc
+    state = request.app.state
+    site = state.settings.site
+    grid = {(first + timedelta(days=i)).isoformat(): [0] * 24 for i in range(days)}
+    profiles = {}
+    for row in state.store.activity_rows(site, history, end):
+        local = datetime.fromtimestamp(row["observed_at"], zone)
+        grid[local.date().isoformat()][local.hour] += row["captures"]
+        profiles.setdefault(row["species"], [0] * 24)[local.hour] += row["captures"]
+    timeline = state.store.timeline(site, start, end)
+    return Statistics(start=start, end=end, timeline=timeline[:5000], truncated=len(timeline)>5000,
+                      days=[ActivityDay(day=d, counts=counts) for d, counts in grid.items()],
+                      profiles=[DailyProfile(species=name, counts=counts) for name, counts in profiles.items()])
 
 
 @router.get("/coverage", dependencies=[Depends(auth)])
@@ -242,6 +308,37 @@ def frame(oid: int, request: Request):
                         headers={"X-Perch-Frame-Source": "preserved-recording"})
     mime, data = frame_data(request, item)
     return Response(data, media_type=mime, headers={"X-Perch-Frame-Source": "recording"})
+
+
+@router.get("/journal/{oid}/photo", dependencies=[Depends(auth)], response_class=Response)
+def chosen_photo(oid: int, request: Request, thumbnail: bool = False):
+    get_observation(request, oid)
+    data = request.app.state.store.chosen_photo(oid, thumbnail)
+    if data is None:
+        raise HTTPException(404, "No chosen photograph")
+    return Response(data, media_type="image/jpeg")
+
+
+@router.post("/journal/{oid}/photo", dependencies=[Depends(mutation)])
+def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
+    item = get_observation(request, oid)
+    if not (item.has_clip or item.preserved_clip):
+        raise HTTPException(409, "No linked video clip")
+    try:
+        data = base64.b64decode(body.jpeg, validate=True)
+        thumbnail = base64.b64decode(body.thumbnail, validate=True)
+        for value, cap in ((data, 600000), (thumbnail, 70000)):
+            if len(value) > cap or not value.startswith(b"\\xff\\xd8\\xff") or not value.endswith(b"\\xff\\xd9"):
+                raise ValueError("Invalid JPEG")
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(400, "Invalid or oversized JPEG photograph") from exc
+    state = request.app.state
+    try:
+        state.store.choose_photo(state.settings.site, oid, body.clip_offset, data, thumbnail,
+                                 state.settings.frame_budget)
+    except ValueError as exc:
+        raise HTTPException(507, str(exc)) from exc
+    return get_observation(request, oid)
 
 
 @router.post("/journal/{oid}/preserve-frame", dependencies=[Depends(mutation)])
