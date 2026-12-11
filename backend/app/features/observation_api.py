@@ -173,7 +173,7 @@ class GalleryPage(BaseModel):
 
 
 class GallerySave(BaseModel):
-    source: str = Field(pattern="^(clip|chosen|original|snapshot)$")
+    source: str = Field(pattern="^(clip|vod|chosen|original|snapshot)$")
     clip_offset: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
     jpeg: str | None = Field(default=None, max_length=5600000)
     thumbnail: str = Field(min_length=4, max_length=100000)
@@ -489,13 +489,13 @@ def gallery_save(oid: int, body: GallerySave, request: Request) -> GalleryPhoto:
     state = request.app.state
     thumbnail = jpeg_bytes(body.thumbnail, 70000)
     offset = None
-    if body.source == "clip":
+    if body.source in ("clip", "vod"):
         if body.clip_offset is None or not (item.has_clip or item.preserved_clip):
             raise HTTPException(409, "No linked clip frame")
         offset = body.clip_offset
         data = jpeg_bytes(body.jpeg, 4 * 1024**2)
         mime = "image/jpeg"
-        source_key = f"clip:{round(offset * 1000)}"
+        source_key = f"{body.source}:{round(offset * 1000)}"
     elif body.source == "chosen":
         if not item.photo_version or body.version != item.photo_version:
             raise HTTPException(409, "Chosen photograph changed")
