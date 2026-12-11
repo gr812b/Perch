@@ -72,7 +72,7 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise RuntimeError("Database newer than this release; restore matching backup")
             if version == 0:
                 db.executescript("""
@@ -124,6 +124,22 @@ class Store:
                     digest TEXT NOT NULL, data BLOB NOT NULL, thumbnail BLOB NOT NULL
                 );
                 PRAGMA user_version=2;
+                COMMIT;
+                """)
+
+            if version < 3:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE gallery_photos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    digest TEXT NOT NULL, source_key TEXT NOT NULL,
+                    clip_offset REAL, saved_at REAL NOT NULL,
+                    media_type TEXT NOT NULL, data BLOB NOT NULL, thumbnail BLOB NOT NULL,
+                    UNIQUE(observation_id, source_key)
+                );
+                CREATE INDEX gallery_observation ON gallery_photos(observation_id);
+                PRAGMA user_version=3;
                 COMMIT;
                 """)
 
@@ -300,6 +316,7 @@ class Store:
                 raise LookupError("Observation not found")
             used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos WHERE observation_id!=?", (oid,)).fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM gallery_photos").fetchone()[0]
             if used + len(data) + len(thumbnail) > budget:
                 raise ValueError("Photo storage budget reached")
             db.execute("""
@@ -310,6 +327,67 @@ class Store:
             """, (oid, offset, time.time(), digest, data, thumbnail))
             db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
                        (oid, time.time(), canonical({"chosen_photo": digest, "clip_offset": offset})))
+
+    @staticmethod
+    def gallery_columns():
+        return """g.id,g.observation_id,g.digest,g.source_key,g.clip_offset,g.saved_at,
+                  g.media_type,length(g.data) AS bytes,o.observed_at,o.title,
+                  CASE WHEN o.corrected THEN o.corrected_species ELSE o.provider_species END AS species"""
+
+    def gallery_list(self, site, limit=60, before=None, oid=None, species=None):
+        where, args = ["o.site=?"], [site]
+        if before is not None:
+            where.append("g.id<?")
+            args.append(before)
+        if oid is not None:
+            where.append("g.observation_id=?")
+            args.append(oid)
+        if species is not None:
+            where.append("(CASE WHEN o.corrected THEN o.corrected_species ELSE o.provider_species END)=?")
+            args.append(species)
+        with self.connect() as db:
+            rows = db.execute("SELECT " + self.gallery_columns() +
+                              " FROM gallery_photos g JOIN observations o ON o.id=g.observation_id WHERE " +
+                              " AND ".join(where) + " ORDER BY g.id DESC LIMIT ?", (*args, limit)).fetchall()
+            return [dict(row) for row in rows]
+
+    def gallery_save(self, site, oid, source_key, offset, mime, data, thumbnail, budget):
+        digest = hashlib.sha256(data).hexdigest()
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute("SELECT 1 FROM observations WHERE site=? AND id=? AND hidden=0",
+                              (site, oid)).fetchone():
+                raise LookupError("Observation not found")
+            existing = db.execute("SELECT id FROM gallery_photos WHERE observation_id=? AND source_key=?",
+                                  (oid, source_key)).fetchone()
+            if existing:
+                pid = existing[0]
+            else:
+                used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+                for table in ("chosen_photos", "gallery_photos"):
+                    used += db.execute(f"SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM {table}").fetchone()[0]
+                if used + len(data) + len(thumbnail) > budget:
+                    raise ValueError("Photo storage budget reached")
+                pid = db.execute("""
+                    INSERT INTO gallery_photos(observation_id,digest,source_key,clip_offset,saved_at,media_type,data,thumbnail)
+                    VALUES (?,?,?,?,?,?,?,?)
+                """, (oid, digest, source_key, offset, time.time(), mime, data, thumbnail)).lastrowid
+            return dict(db.execute("SELECT " + self.gallery_columns() +
+                                   " FROM gallery_photos g JOIN observations o ON o.id=g.observation_id WHERE g.id=?",
+                                   (pid,)).fetchone())
+
+    def gallery_media(self, site, pid, thumbnail=False):
+        column = "thumbnail" if thumbnail else "data"
+        with self.connect() as db:
+            row = db.execute(f"SELECT g.{column} AS data,g.media_type FROM gallery_photos g "
+                             "JOIN observations o ON o.id=g.observation_id WHERE o.site=? AND g.id=?",
+                             (site, pid)).fetchone()
+            return dict(row) if row else None
+
+    def gallery_remove(self, site, pid):
+        with self.connect() as db:
+            return db.execute("DELETE FROM gallery_photos WHERE id=? AND observation_id IN "
+                              "(SELECT id FROM observations WHERE site=?)", (pid, site)).rowcount > 0
 
     def activity_rows(self, site, start, end):
         with self.connect() as db:
@@ -346,6 +424,7 @@ class Store:
                 return
             used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos").fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM gallery_photos").fetchone()[0]
             if used + len(data) > budget:
                 raise ValueError("Frame preservation budget reached")
             db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",
