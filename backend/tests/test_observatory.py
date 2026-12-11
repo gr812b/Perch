@@ -260,3 +260,56 @@ def test_v2_gallery_migration_and_budget(tmp_path):
     from app.features.observation_admin import validate
     validate(target)
     assert Store(target).gallery_media("lab", photo["id"])["data"] == b"frame"
+
+
+def test_event_vod_is_private_and_rewrites_only_scoped_media(tmp_path, monkeypatch):
+    monkeypatch.setenv("PERCH_STATE_PATH", str(tmp_path / "vod.sqlite3"))
+    monkeypatch.setenv("PERCH_OWNER_PASSWORD_HASH", password_hash("owner-only"))
+    monkeypatch.setenv("PERCH_COOKIE_SECURE", "false")
+    monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "")
+    monkeypatch.setenv("PERCH_FRIGATE_URL", "http://frigate:5000")
+    monkeypatch.setenv("PERCH_SITE", "lab")
+    monkeypatch.setenv("PERCH_CAMERA", "backyard")
+    event_id = "1796880251.224623-vod"
+    prefix = f"/vod/event/{event_id}/"
+    with TestClient(app) as client:
+        oid = app.state.store.ingest(Capture(site="lab", provider="test", source_id="vod",
+            camera="backyard", event_id=event_id, observed_at=time.time(), has_clip=True), {})
+        path = f"/api/journal/{oid}/vod/"
+        assert client.get(path + "index.m3u8").status_code == 401
+        assert client.post("/api/session", headers={"X-Perch-Request": "1"},
+                           json={"password": "owner-only"}).status_code == 200
+        requests = []
+
+        def respond(request):
+            requests.append(request.url.path)
+            assert request.url.host == "frigate"
+            if request.url.path == prefix + "index.m3u8":
+                playlist = ("#EXTM3U\n#EXT-X-VERSION:6\n"
+                            f'#EXT-X-MAP:URI="http://frigate:5000{prefix}init-v1.mp4"\n'
+                            f"#EXTINF:2,\n{prefix}seg-1-v1.m4s\n#EXT-X-ENDLIST\n")
+                return httpx.Response(200, stream=httpx.ByteStream(playlist.encode()))
+            if request.url.path == prefix + "bad.m3u8":
+                return httpx.Response(200, stream=httpx.ByteStream(b"#EXTM3U\n../other/secret.m4s\n"))
+            assert request.url.path == prefix + "seg-1-v1.m4s"
+            assert request.headers["range"] == "bytes=1-3"
+            return httpx.Response(206, headers={"Content-Type": "video/iso.segment",
+                "Content-Range": "bytes 1-3/5", "Content-Length": "3"},
+                stream=httpx.ByteStream(b"123"))
+
+        app.state.upstream.client.close()
+        app.state.upstream.client = httpx.Client(transport=httpx.MockTransport(respond))
+        playlist = client.get(path + "index.m3u8")
+        assert playlist.status_code == 200
+        assert playlist.headers["content-type"].startswith("application/vnd.apple.mpegurl")
+        assert playlist.headers["cache-control"] == "no-store"
+        assert 'URI="init-v1.mp4"' in playlist.text
+        assert "\nseg-1-v1.m4s\n" in playlist.text
+        assert "frigate:5000" not in playlist.text
+        segment = client.get(path + "seg-1-v1.m4s", headers={"Range": "bytes=1-3"})
+        assert segment.status_code == 206 and segment.content == b"123"
+        assert segment.headers["content-range"] == "bytes 1-3/5"
+        assert client.get(path + "bad.m3u8").status_code == 502
+        assert client.get(path + "arbitrary.json").status_code == 404
+        assert client.get("/api/journal/99999/vod/index.m3u8").status_code == 404
+        assert len(requests) == 3
