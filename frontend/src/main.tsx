@@ -7,6 +7,6 @@ import App from './App';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <MantineProvider defaultColorScheme="auto"><App /></MantineProvider>
+    <MantineProvider forceColorScheme="dark" theme={{ primaryColor: "teal", defaultRadius: "sm", fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, sans-serif", headings: { fontFamily: "Inter, ui-sans-serif, system-ui, -apple-system, sans-serif" } }}><App /></MantineProvider>
   </React.StrictMode>,
 );

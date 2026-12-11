@@ -231,6 +231,31 @@ class Store:
             """, (site,)).fetchall()
             return [dict(row) for row in rows]
 
+    def home_summary(self, site, start, end, buckets):
+        width = (end - start) / buckets
+        with self.connect() as db:
+            counts = db.execute("""
+                SELECT COUNT(*) AS captures, COALESCE(SUM(favorite), 0) AS favorites,
+                       COUNT(DISTINCT CASE WHEN corrected THEN corrected_species
+                                           ELSE provider_species END) AS species
+                FROM observations
+                WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
+            """, (site, start, end)).fetchone()
+            activity = [0] * buckets
+            rows = db.execute("""
+                SELECT CAST((observed_at-?)/? AS INTEGER) AS bucket, COUNT(*) AS captures
+                FROM observations
+                WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
+                GROUP BY bucket
+            """, (start, width, site, start, end))
+            for row in rows:
+                activity[min(buckets - 1, row["bucket"])] += row["captures"]
+        return {
+            **dict(counts), "activity": activity,
+            "recent": self.list(site, limit=8, start=start, end=end),
+            "saved": self.list(site, limit=4, favorite=True, start=start, end=end),
+        }
+
     def evidence(self, site, oid):
         if not self.get(site, oid):
             return None

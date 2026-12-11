@@ -37,3 +37,59 @@ body { background: var(--paper); color: var(--ink); }
 .species-list { display: grid; gap: 8px; }
 .species-list button { display: flex; justify-content: space-between; }
 @media (max-width: 480px) { .perch-shell { padding: 16px 12px 60px; } .detail { padding: 12px; } }
+
+/* Home layout trial: shared content and player, CSS-only rearrangements. */
+:root { color-scheme: dark; --paper: #141517; --ink: #e8e9ed; --line: #303238; --accent: #8bcbba; --panel: #1c1e22; }
+body { background: var(--paper); color: var(--ink); }
+.observatory-app { --mantine-color-body: #141517; }
+.perch-sidebar { background: #18191c; border-color: #303238; }
+.perch-sidebar .mantine-NavLink-root { border-radius: 5px; }
+.perch-layout-selector { border-top: 1px solid var(--line); padding-top: 20px; }
+.perch-layout-selector .mantine-RadioGroup-label { font-size: 12px; color: var(--mantine-color-dimmed); }
+.home-page { max-width: 1680px; margin: 0 auto; }
+.home-grid { display: grid; gap: 28px 24px; align-items: start; min-width: 0; }
+.home-grid > section { min-width: 0; }
+.home-camera { grid-area: camera; }
+.home-summary { grid-area: summary; }
+.home-recent { grid-area: recent; }
+.home-favorites { grid-area: favorites; }
+.home-layout-focus { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "camera camera" "summary recent" "summary favorites"; }
+.home-layout-split { grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); grid-template-areas: "camera summary" "recent recent" "favorites favorites"; }
+.home-layout-dashboard { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "camera summary" "recent favorites"; }
+.home-layout-gallery { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); grid-template-areas: "camera recent" "summary recent" "favorites favorites"; }
+.home-layout-focus .home-camera { width: 100%; max-width: 1100px; justify-self: center; }
+.home-layout-dashboard .home-summary { align-self: stretch; }
+.home-layout-dashboard .home-chart { height: 150px; }
+.home-layout-gallery .home-photos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.home-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.home-number { font-size: clamp(1.4rem, 2.2vw, 2rem); line-height: 1.15; letter-spacing: -0.035em; font-variant-numeric: tabular-nums; }
+.home-chart { height: 100px; display: flex; align-items: stretch; gap: 3px; border-bottom: 1px solid var(--line); }
+.home-chart-column { flex: 1; min-width: 0; display: flex; align-items: flex-end; }
+.home-bar { width: 100%; background: #67b5a2; border-radius: 2px 2px 0 0; }
+.home-bar.empty { background: #41464c; }
+.home-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); gap: 12px; }
+.home-sighting { appearance: none; font: inherit; color: inherit; text-align: left; cursor: pointer; padding: 0; border: 1px solid var(--line); background: var(--panel); border-radius: 5px; overflow: hidden; min-width: 0; }
+.home-sighting:hover { border-color: #6c757d; }
+.home-sighting:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.home-photo { position: relative; background: #101113; aspect-ratio: 16/10; overflow: hidden; }
+.home-photo img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.home-photo-missing { display: grid; place-content: center; justify-items: center; gap: 5px; width: 100%; height: 100%; color: #666b74; }
+.home-photo-star, .home-photo-video { position: absolute; top: 7px; padding: 4px; border-radius: 4px; display: grid; background: #17181cdd; }
+.home-photo-star { right: 7px; color: #e8c36b; }
+.home-photo-video { left: 7px; color: #d6d8de; }
+.home-sighting-meta { padding: 10px; min-width: 0; }
+.home-camera .live-frame { background: #090a0b; border: 1px solid #303238; border-radius: 6px; }
+.legacy-content { max-width: 1680px; margin: 0 auto; padding: 0; }
+.legacy-content:empty { display: none; }
+.legacy-content .detail { margin-top: 28px; }
+.perch-shell h1, .perch-shell h2, .perch-shell h3 { font-family: inherit; letter-spacing: -.025em; }
+@media (max-width: 1100px) {
+  .home-layout-split, .home-layout-dashboard, .home-layout-gallery, .home-layout-focus { grid-template-columns: minmax(0, 1fr); grid-template-areas: "camera" "summary" "recent" "favorites"; gap: 22px; }
+  .home-layout-gallery .home-photos { grid-template-columns: repeat(auto-fill, minmax(min(100%, 172px), 1fr)); }
+}
+@media (max-width: 575px) {
+  .home-photos, .home-layout-gallery .home-photos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-grid { gap: 20px; }
+  .home-chart { gap: 2px; }
+  .home-sighting-meta { padding: 8px; }
+}
