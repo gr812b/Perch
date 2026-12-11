@@ -26,7 +26,7 @@ test('chronological rows use the chosen thumbnail and open the selected observat
   expect(open).toHaveBeenCalledWith(bird);
   fireEvent.click(screen.getByRole('button',{name:'Collapse all'}));
   expect(screen.queryByRole('button',{name:/Morning jay/})).toBeNull();
-  expect(screen.getAllByRole('button',{name:/observations$/})).toHaveLength(2);
+  expect(screen.getAllByRole('button',{name:/observations$/,expanded:false})).toHaveLength(2);
 });
 
 test('overlapping tracks are clickable in distinct lanes',async()=>{
