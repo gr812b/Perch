@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { LivePlayer } from './LivePlayer';
-import { AppShell, Burger, Button, Group, NavLink, Radio, Stack, Text, Title } from '@mantine/core';
+import { AppShell, Burger, Button, Group, Modal, NavLink, Radio, Stack, Text, Title } from '@mantine/core';
 import { IconHome, IconVideo, IconPhoto, IconChartBar, IconLogout, IconFeather } from '@tabler/icons-react';
 import { useLocalStorage } from '@mantine/hooks';
 import { HomePage, layoutOptions, type HomeLayout } from './HomePage';
@@ -193,6 +193,30 @@ export function Observatory() {
     {error && <p role="alert" className="error">{error}</p>}
   </main>;
 
+  const observationDetail = selected && <section className="detail" aria-label="Observation details">
+      <div className="section-title"><h2>{selected.species ?? 'Unknown bird'}</h2>
+      <button onClick={() => setSelected(undefined)}>Close</button></div>
+      <Frame key={selected.id} item={selected} />
+      <p>{date(selected.observed_at)} · {duration(selected)}</p>
+      <p className="muted">Full recording frame at requested observation time, not necessarily the classifier input.</p>
+      <p>Provider: {selected.provider_species ?? 'Unknown'} · model {selected.model ?? 'unreported'}<br/>
+      Species score: {selected.species_score == null ? 'unreported' : Math.round(selected.species_score * 100) + '%'} ·
+      detection score: {selected.detection_score == null ? 'unreported' : Math.round(selected.detection_score * 100) + '%'}</p>
+      {(selected.has_clip || selected.preserved_clip) && <><video key={selected.id} controls preload="none" src={'/api/journal/' + selected.id + '/clip'}
+        onError={() => setClipError(true)} />{clipError && <p role="alert">Clip unavailable or expired.</p>}</>}
+      <div className="filters"><button disabled={busy} onClick={() => void save({ favorite: !selected.favorite })}>
+        {selected.favorite ? 'Remove favorite' : 'Favorite'}</button>
+        <button disabled={busy || selected.preserved_frame} onClick={() => void preserve()}>
+          {selected.preserved_frame ? 'Full frame preserved' : 'Preserve full frame'}</button>
+        <button disabled={busy || selected.preserved_clip || selected.end == null || !selected.has_clip} onClick={() => void preserveClip()}>{selected.preserved_clip ? 'Clip preserved' : 'Keep video clip'}</button></div>
+      <label>Correct species (leave blank for unknown)<input value={correction}
+        onChange={e => setCorrection(e.target.value)} maxLength={160} /></label>
+      <div className="filters"><button disabled={busy} onClick={() => void save({ species: correction.trim() || null })}>Save correction</button>
+        {selected.corrected && <button disabled={busy} onClick={() => void save({ reset_species: true })}>Use provider result</button>}</div>
+      <label>Notes<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} /></label>
+      <button disabled={busy} onClick={() => void save({ note })}>Save note</button>
+      <p className="muted">Favorites and notes persist independently of recording retention. Use Keep video clip to protect a clip from recorder expiry.</p>
+    </section>;
   const navItems = [
     { tab: 'Today', label: 'Home', icon: IconHome },
     { tab: 'Live', label: 'Live', icon: IconVideo },
@@ -254,31 +278,9 @@ export function Observatory() {
           <small>{duration(item)} · {item.corrected ? 'Owner corrected' : 'Provider inference'}</small></div></button>)}</div>
       {tab === 'Journal' && cursor != null && <button disabled={busy} onClick={() => void more()}>Load more</button>}
     </section>}
-    {selected && <section className="detail" aria-label="Observation details">
-      <div className="section-title"><h2>{selected.species ?? 'Unknown bird'}</h2>
-      <button onClick={() => setSelected(undefined)}>Close</button></div>
-      <Frame key={selected.id} item={selected} />
-      <p>{date(selected.observed_at)} · {duration(selected)}</p>
-      <p className="muted">Full recording frame at requested observation time, not necessarily the classifier input.</p>
-      <p>Provider: {selected.provider_species ?? 'Unknown'} · model {selected.model ?? 'unreported'}<br/>
-      Species score: {selected.species_score == null ? 'unreported' : Math.round(selected.species_score * 100) + '%'} ·
-      detection score: {selected.detection_score == null ? 'unreported' : Math.round(selected.detection_score * 100) + '%'}</p>
-      {(selected.has_clip || selected.preserved_clip) && <><video key={selected.id} controls preload="none" src={'/api/journal/' + selected.id + '/clip'}
-        onError={() => setClipError(true)} />{clipError && <p role="alert">Clip unavailable or expired.</p>}</>}
-      <div className="filters"><button disabled={busy} onClick={() => void save({ favorite: !selected.favorite })}>
-        {selected.favorite ? 'Remove favorite' : 'Favorite'}</button>
-        <button disabled={busy || selected.preserved_frame} onClick={() => void preserve()}>
-          {selected.preserved_frame ? 'Full frame preserved' : 'Preserve full frame'}</button>
-        <button disabled={busy || selected.preserved_clip || selected.end == null || !selected.has_clip} onClick={() => void preserveClip()}>{selected.preserved_clip ? 'Clip preserved' : 'Keep video clip'}</button></div>
-      <label>Correct species (leave blank for unknown)<input value={correction}
-        onChange={e => setCorrection(e.target.value)} maxLength={160} /></label>
-      <div className="filters"><button disabled={busy} onClick={() => void save({ species: correction.trim() || null })}>Save correction</button>
-        {selected.corrected && <button disabled={busy} onClick={() => void save({ reset_species: true })}>Use provider result</button>}</div>
-      <label>Notes<textarea value={note} onChange={e => setNote(e.target.value)} maxLength={4000} /></label>
-      <button disabled={busy} onClick={() => void save({ note })}>Save note</button>
-      <p className="muted">Favorites and notes persist independently of recording retention. Use Keep video clip to protect a clip from recorder expiry.</p>
-    </section>}
+    {tab !== 'Today' && observationDetail}
       </div>
+      {tab === 'Today' && <Modal opened={!!selected} onClose={() => setSelected(undefined)} title="Observation" size="xl" centered><div className="perch-shell legacy-content">{observationDetail}</div></Modal>}
     </AppShell.Main>
   </AppShell>;
 }
