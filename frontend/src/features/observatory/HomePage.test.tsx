@@ -12,7 +12,7 @@ afterEach(() => { cleanup(); get.mockReset(); });
 test('range changes fetch real summaries; changing layout preserves the camera node', async () => {
   const summary = {captures: 42, species: 3, favorites: 1, activity:[1, 41], recent: [], saved: []};
   get.mockResolvedValue({data: summary, response: new Response()} as never);
-  const props = {onOpen: vi.fn(), onBrowse: vi.fn(), onUnauthorized: vi.fn(), revision: 0, replay: true};
+  const props = {onOpen: vi.fn(), onBrowse: vi.fn(), onUnauthorized: vi.fn(), revision: 0};
   const {rerender} = render(<MantineProvider><HomePage {...props} layout="split"/></MantineProvider>);
   expect(await screen.findByText('42')).toBeTruthy();
   const video = screen.getByLabelText('Live camera video');
