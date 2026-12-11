@@ -313,3 +313,45 @@ def test_event_vod_is_private_and_rewrites_only_scoped_media(tmp_path, monkeypat
         assert client.get(path + "arbitrary.json").status_code == 404
         assert client.get("/api/journal/99999/vod/index.m3u8").status_code == 404
         assert len(requests) == 3
+
+
+def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("PERCH_STATE_PATH", str(tmp_path / "live.sqlite3"))
+    monkeypatch.setenv("PERCH_OWNER_PASSWORD_HASH", password_hash("owner-only"))
+    monkeypatch.setenv("PERCH_COOKIE_SECURE", "false")
+    monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "")
+    monkeypatch.setenv("PERCH_GO2RTC_URL", "http://go2rtc:1984")
+    monkeypatch.setenv("PERCH_CAMERA", "backyard")
+    with TestClient(app) as client:
+        assert client.get("/api/live-hls/stream.m3u8").status_code == 401
+        assert client.post("/api/session", headers={"X-Perch-Request": "1"},
+                           json={"password": "owner-only"}).status_code == 200
+        seen = []
+
+        def respond(request):
+            seen.append(request.url.path)
+            assert request.url.host == "go2rtc"
+            if request.url.path == "/api/stream.m3u8":
+                assert request.url.params["src"] == "backyard"
+                return httpx.Response(200, stream=httpx.ByteStream(
+                    b'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=192000,CODECS="avc1.640029,mp4a.40.2"\nhls/playlist.m3u8?id=AbCd1234'))
+            assert request.url.params["id"] == "AbCd1234"
+            if request.url.path == "/api/hls/playlist.m3u8":
+                return httpx.Response(200, stream=httpx.ByteStream(
+                    b'#EXTM3U\n#EXT-X-MAP:URI="init.mp4?id=AbCd1234"\n#EXTINF:0.5,\nsegment.m4s?id=AbCd1234&n=1'))
+            assert request.url.path == "/api/hls/segment.m4s"
+            return httpx.Response(200, stream=httpx.ByteStream(b"media"))
+
+        app.state.upstream.client.close()
+        app.state.upstream.client = httpx.Client(transport=httpx.MockTransport(respond))
+        assert client.get("/api/live-hls/hls/segment.m4s?id=Other123&n=1").status_code == 404
+        master = client.get("/api/live-hls/stream.m3u8")
+        assert master.status_code == 200
+        assert "/api/live-hls/hls/playlist.m3u8?id=AbCd1234" in master.text
+        playlist = client.get("/api/live-hls/hls/playlist.m3u8?id=AbCd1234")
+        assert playlist.status_code == 200
+        assert 'URI="/api/live-hls/hls/init.mp4?id=AbCd1234"' in playlist.text
+        assert "/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1" in playlist.text
+        assert client.get("/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1").content == b"media"
+        assert client.get("/api/live-hls/hls/config.json?id=AbCd1234").status_code == 404
+        assert len(seen) == 3

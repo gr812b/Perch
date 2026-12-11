@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2 } from '@tabler/icons-react';
+import { FrameTimeline } from './FrameTimeline';
 import { useRecordingSource } from './useRecordingSource';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
@@ -45,6 +46,8 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const [ready,setReady]=useState(false);
   const [buffering,setBuffering]=useState(true);
   const [playhead,setPlayhead]=useState(0);
+  const [duration,setDuration]=useState(0);
+  const [cadence,setCadence]=useState(0);
   const [showStill,setShowStill]=useState(false);
   const [coverEdit,setCoverEdit]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -65,7 +68,8 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const stillKey=stillSource==='chosen'?'chosen:'+item.photo_version:stillSource;
   const frameSource=playbackPreserved?'clip':'vod';
   const sourceKey=useClip?frameSource+':'+Math.round(playhead*1000):stillKey;
-  const saved=gallery.find(p=>p.source_key===sourceKey);
+  const savedFrames=gallery.filter(p=>p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null).map(p=>({id:p.id,offset:p.clip_offset!}));
+  const saved=gallery.find(p=>p.source_key===sourceKey||(useClip&&p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null&&Math.abs(p.clip_offset-playhead)<(cadence||1/30)*.4));
   const photoSrc=box?base+'/snapshot?height=1080&bbox=true'
     :item.photo_version?base+'/photo?v='+item.photo_version
     :item.preserved_frame?base+'/frame':base+'/snapshot?height=1080&bbox=false';
@@ -98,7 +102,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     try{
       const frame=useClip?currentFrame():undefined;
       const key=frame?frameSource+':'+Math.round(frame.offset*1000):stillKey;
-      const existing=gallery.find(p=>p.source_key===key);
+      const existing=gallery.find(p=>p.source_key===key||(frame&&p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null&&Math.abs(p.clip_offset-frame.offset)<(cadence||1/30)*.4));
       if(existing){
         const r=await api.DELETE('/api/gallery/{pid}',{params:{path:{pid:existing.id}},headers:mutation});
         if(r.response.status===401){onUnauthorized();return;}
@@ -150,7 +154,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     try{
       const path={oid:item.id};
       const result=kind==='edit'?await api.PATCH('/api/journal/{oid}',{params:{path},headers:mutation,body:{reset_species:false,...changes}})
-        :kind==='photo'&&frame?await api.POST('/api/journal/{oid}/photo',{params:{path},headers:mutation,body:{clip_offset:frame.offset,jpeg:frame.jpeg,thumbnail:frame.thumbnail}})
+        :kind==='photo'&&frame?await api.POST('/api/journal/{oid}/photo',{params:{path},headers:mutation,body:{clip_offset:frame.offset,source:frameSource,jpeg:frame.jpeg,thumbnail:frame.thumbnail}})
         :kind==='frame'?await api.POST('/api/journal/{oid}/preserve-frame',{params:{path},headers:mutation})
         :await api.POST('/api/journal/{oid}/preserve-clip',{params:{path},headers:mutation});
       if(result.response.status===401){onUnauthorized();return false;}
@@ -167,9 +171,17 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     }catch{setError('Wait for the selected frame to load.');}
   }
   function mediaReady(e:SyntheticEvent<HTMLVideoElement>){
+    if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);
     setReady(e.currentTarget.readyState>=2&&!e.currentTarget.seeking);
     setBuffering(e.currentTarget.seeking||e.currentTarget.readyState<2);
     setPlayhead(e.currentTarget.currentTime);
+  }
+  function seekTo(at:number){
+    const v=video.current;if(!v||!Number.isFinite(v.duration))return;
+    v.pause();
+    if(Math.abs(v.currentTime-at)<.001)return;
+    setReady(false);setBuffering(true);setPlayhead(at);
+    try{v.currentTime=Math.max(0,Math.min(v.duration-.001,at));}catch{setBuffering(false);setReady(v.readyState>=2);}
   }
   return <Stack gap="sm">
     <Group align="center" wrap="nowrap" gap="sm">
@@ -186,23 +198,30 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
       {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
         :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
-      {hasClip&&<video className="dialog-video" ref={video} controls playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
-        onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
+      {hasClip&&<video className="dialog-video" ref={video} playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
+        onLoadedMetadata={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
         onPause={mediaReady}
-        onSeeking={()=>{setReady(false);setBuffering(true);setFeedback('');}}
+        onSeeking={()=>{setReady(false);setBuffering(true);}}
         onSeeked={mediaReady}
         onWaiting={()=>setBuffering(true)}
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
         onError={()=>{setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);}}/>}
       {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':'Loading recording…'}</Text></div>}
     </div>
+    {useClip&&<FrameTimeline video={video} base={base} preserved={playbackPreserved} duration={duration} position={playhead} ready={ready&&!buffering} saved={savedFrames} cover={item.photo_source===frameSource?item.photo_offset??undefined:undefined} onSeek={seekTo} onCadence={setCadence} onUnauthorized={onUnauthorized}/>}
     {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">Recording unavailable.</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
     <Group justify="space-between" align="center" gap="xs" className="observation-actions">
       <Button size="sm" variant={saved?'light':'filled'} color={saved?'pink':'teal'} leftSection={<IconHeart size={17} fill={saved?'currentColor':'none'}/>}
-        disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':'Save photo'}</Button>
+        disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':useClip?'Save frame':'Save photo'}</Button>
       <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} fullscreenDisabled={useClip?false:photoError} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
     </Group>
-    <Text className="photo-save-feedback" size="xs" role="status">{feedback||'\u00a0'}</Text>
+    <Group justify="space-between" gap="xs" className="photo-save-feedback">
+      <Text size="xs" role="status">{feedback||'\u00a0'}</Text>
+      <Text size="xs" c="dimmed">{gallery.length} saved {gallery.length===1?'photo':'photos'}</Text>
+    </Group>
+    {gallery.length>0&&<div className="saved-frame-strip" aria-label="Saved photographs">
+      {gallery.map(p=><button type="button" key={p.id} className={'saved-frame-tile'+(saved?.id===p.id?' selected':'')} title={p.clip_offset==null?'Saved photograph':'Saved at '+p.clip_offset.toFixed(2)+'s'} onClick={()=>{if(useClip&&p.clip_offset!=null&&p.source_key.startsWith(frameSource+':'))seekTo(p.clip_offset);else window.open('/api/gallery/'+p.id+'/image','_blank','noopener,noreferrer');}}><img src={'/api/gallery/'+p.id+'/image?thumbnail=true'} alt={p.clip_offset==null?'Saved photograph':'Saved frame at '+p.clip_offset.toFixed(2)+' seconds'}/><IconHeart size={13} fill="currentColor"/></button>)}
+    </div>}
     <Group gap="xs" className="observation-secondary-actions">
       {useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
       {hasClip&&!clipError&&<Button size="xs" variant="subtle" color="gray" onClick={toggleStill}>{showStill?'Back to video':'Original photo'}</Button>}

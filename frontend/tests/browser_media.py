@@ -149,7 +149,7 @@ def main():
                     assert video.evaluate("(v) => v.readyState >= 2 && v.duration > 70")
                     assert not far_requested.is_set(), "Playback waited for distant segments"
                     assert video.evaluate("(v) => v.buffered.length && v.buffered.end(v.buffered.length-1) < 65")
-                    assert page.locator("video").count() == 1
+                    assert page.get_by_label("Observation video").count() == 1
                     expect(page.get_by_role("button", name="Save cover")).to_have_count(0)
                     save.click()
                     expect(save).to_have_text("Saved to Gallery")
@@ -179,6 +179,25 @@ def main():
                     latest_image = store.gallery_media("browser-test", latest["id"])["data"]
                     assert hashlib.sha256(latest_image).digest() != hashlib.sha256(first_image).digest()
                     print("Unbuffered seek completed; different decoded frame saved", flush=True)
+                    expect(page.get_by_text("2 saved photos", exact=True)).to_be_visible()
+                    expect(page.locator(".frame-marker")).to_have_count(2)
+                    expect(page.locator(".saved-frame-tile")).to_have_count(2)
+                    expect(page.locator(".frame-track-cell img")).to_have_count(8, timeout=45000)
+                    old_time = video.evaluate("(v) => v.currentTime")
+                    page.get_by_role("button", name="Next frame", exact=True).click()
+                    page.wait_for_function("""() => {
+                      const v=document.querySelector('video[aria-label="Observation video"]');
+                      return v && !v.seeking && v.readyState >= 2;
+                    }""")
+                    expect(save).to_be_enabled()
+                    new_time = video.evaluate("(v) => v.currentTime")
+                    assert 0.08 < new_time - old_time < 0.12, (old_time, new_time)
+                    expect(page.locator(".frame-marker")).to_have_count(2)
+                    expect(page.get_by_text("2 saved photos", exact=True)).to_be_visible()
+                    page.get_by_role("button", name="Previous frame", exact=True).click()
+                    expect(save).to_be_enabled()
+                    assert abs(video.evaluate("(v) => v.currentTime") - old_time) < 0.025
+                    print("Independent filmstrip and measured 10fps frame stepping passed", flush=True)
                     page.get_by_role("button", name="Change cover").click()
                     page.get_by_role("button", name="Save cover").click()
                     expect(page.get_by_text("Cover photo updated")).to_be_visible()

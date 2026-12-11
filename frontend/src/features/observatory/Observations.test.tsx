@@ -98,7 +98,7 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   const player=await screen.findByLabelText('Observation video') as HTMLVideoElement;
   expect(player.getAttribute('poster')).toContain('/photo');
   expect(player.getAttribute('src')).toBe('/api/journal/7/clip');
-  const save=screen.getByRole('button',{name:'Save photo'}) as HTMLButtonElement;
+  const save=screen.getByRole('button',{name:'Save frame'}) as HTMLButtonElement;
   expect(save.disabled).toBe(true);
   expect(screen.queryByRole('button',{name:'Save cover'})).toBeNull();
   expect(document.querySelectorAll('video')).toHaveLength(1);
@@ -110,11 +110,18 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   expect(save.disabled).toBe(true);
   fireEvent.seeked(player);
   expect(save.disabled).toBe(false);
-  expect(screen.getByRole('button',{name:'Save photo'})).toBe(save);
+  expect(screen.getByRole('button',{name:'Save frame'})).toBe(save);
   fireEvent.click(save);
   await screen.findByRole('button',{name:'Saved to Gallery'});
   expect(post).toHaveBeenCalledWith('/api/journal/{oid}/gallery',expect.objectContaining({body:expect.objectContaining({source:'clip',clip_offset:12.5,jpeg:'abc'})}));
   expect(screen.getByText('Photo saved to Gallery')).toBeTruthy();
+  expect(screen.getByText('1 saved photo')).toBeTruthy();
+  expect(screen.getByRole('button',{name:/Go to saved photo/})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Next frame'}));
+  expect(player.currentTime).toBeGreaterThan(12.5);
+  fireEvent.seeked(player);
+  expect(screen.getByText('1 saved photo')).toBeTruthy();
+  expect(screen.getByRole('button',{name:/Go to saved photo/})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Change cover'}));
   const cover=screen.getByRole('button',{name:'Save cover'}) as HTMLButtonElement;
   fireEvent.seeking(player);

@@ -148,6 +148,7 @@ class Statistics(BaseModel):
 
 
 class ChosenPhoto(BaseModel):
+    source: str | None = Field(default=None, pattern="^(clip|vod)$")
     clip_offset: float = Field(ge=0, le=86400, allow_inf_nan=False)
     jpeg: str = Field(min_length=4, max_length=850000)
     thumbnail: str = Field(min_length=4, max_length=100000)
@@ -389,7 +390,7 @@ def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
     state = request.app.state
     try:
         state.store.choose_photo(state.settings.site, oid, body.clip_offset, data, thumbnail,
-                                 state.settings.frame_budget)
+                                 state.settings.frame_budget, body.source)
     except ValueError as exc:
         raise HTTPException(507, str(exc)) from exc
     return get_observation(request, oid)
