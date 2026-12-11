@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { api } from '../../api/client';
 import { ObservationsPage } from './ObservationsPage';
 import { StatisticsPage, timelineLanes } from './StatisticsPage';
-import { ObservationDialog } from './ObservationDialog';
+import { ObservationDialog, filmstripOffsets } from './ObservationDialog';
 import type { Observation } from './ObservationMedia';
 
 vi.mock('../../api/client', () => ({api:{GET:vi.fn(),PATCH:vi.fn()}}));
@@ -47,4 +47,27 @@ test('shared viewer opens photo first and can edit title without editing species
   await screen.findByRole('button',{name:'Edit title'});
   expect(patch).toHaveBeenCalledWith('/api/journal/{oid}',expect.objectContaining({body:{reset_species:false,title:'Breakfast'}}));
   expect(changed).toHaveBeenCalledWith({...bird,title:'Breakfast'});
+});
+
+test('timeline zoom excludes outside events and clips intersecting tracks',()=>{
+  const events=[
+    {id:1,title:null,species:'Jay',observed_at:100,start:50,end:150},
+    {id:2,title:null,species:'Jay',observed_at:250,start:150,end:350},
+    {id:3,title:null,species:'Jay',observed_at:500,start:null,end:null},
+    {id:4,title:null,species:'Jay',observed_at:900,start:800,end:1000},
+  ];
+  const rows=timelineLanes(events,200,600);
+  expect(rows[0].entries.map(e=>e.event.id)).toEqual([2,3]);
+  expect(rows[0].entries[0]).toMatchObject({a:200,b:350});
+  expect(timelineLanes(events,1100,1200)).toEqual([]);
+});
+
+test('filmstrip covers the entire clip and is present before media loads',()=>{
+  const offsets=filmstripOffsets(120);
+  expect(offsets).toHaveLength(7);
+  expect(offsets[0]).toBe(0);
+  expect(offsets[6]).toBeCloseTo(119.95);
+  render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
+  expect(screen.getByText('Photographs')).toBeTruthy();
+  expect(screen.getAllByRole('button',{name:/Frame [1-7] loading/})).toHaveLength(7);
 });
