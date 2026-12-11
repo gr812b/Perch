@@ -30,8 +30,8 @@ function jpeg(video: HTMLVideoElement,maxWidth:number,maxLength:number) {
 function capture(video:HTMLVideoElement):Candidate {
   return {offset:video.currentTime,jpeg:jpeg(video,1600,800000),thumbnail:jpeg(video,320,90000),full:jpeg(video,8192,5500000)};
 }
-function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
-  item:Observation;onChanged:(item:Observation)=>void;onClose:()=>void;onUnauthorized:()=>void;allowShare:boolean;
+function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,onGalleryChanged}:{
+  item:Observation;onChanged:(item:Observation)=>void;onClose:()=>void;onUnauthorized:()=>void;allowShare:boolean;onGalleryChanged:()=>void;
 }){
   const [retry,setRetry]=useState(0);
   const [title,setTitle]=useState(item.title??'');
@@ -103,7 +103,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
         const r=await api.DELETE('/api/gallery/{pid}',{params:{path:{pid:existing.id}},headers:mutation});
         if(r.response.status===401){onUnauthorized();return;}
         if(!r.response.ok)throw Error();
-        setGallery(old=>old.filter(p=>p.id!==existing.id));setFeedback('Removed from Gallery');
+        setGallery(old=>old.filter(p=>p.id!==existing.id));setFeedback('Removed from Gallery');onGalleryChanged();
       }else{
         let thumbnail=frame?.thumbnail;
         if(!thumbnail){
@@ -117,7 +117,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
         const r=await api.POST('/api/journal/{oid}/gallery',{params:{path:{oid:item.id}},headers:mutation,body:{source:frame?frameSource:stillSource,clip_offset:frame?.offset,jpeg:frame?.full,thumbnail,version:!frame&&stillSource==='chosen'?item.photo_version:undefined}});
         if(r.response.status===401){onUnauthorized();return;}
         if(!r.data)throw Error();setGallery(old=>[r.data!,...old.filter(p=>p.id!==r.data!.id)]);
-        setFeedback('Photo saved to Gallery');
+        setFeedback('Photo saved to Gallery');onGalleryChanged();
       }
     }catch{if(mounted.current)setError('Could not save this photo. Try again when the image has loaded.');}
     finally{if(mounted.current)setMediaBusy(false);}
@@ -233,10 +233,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
   </Stack>;
 }
 
-export function ObservationDialog({item,onClose,onChanged,onUnauthorized,allowShare=true}:{
-  item:Observation|undefined;onClose:()=>void;onChanged:(item:Observation)=>void;onUnauthorized:()=>void;allowShare?:boolean;
+export function ObservationDialog({item,onClose,onChanged,onUnauthorized,allowShare=true,onGalleryChanged=()=>{}}:{
+  item:Observation|undefined;onClose:()=>void;onChanged:(item:Observation)=>void;onUnauthorized:()=>void;allowShare?:boolean;onGalleryChanged?:()=>void;
 }){
   return <Modal opened={!!item} onClose={onClose} withCloseButton={false} title="Observation" classNames={{header:'observation-dialog-header',content:'observation-dialog-content'}} size="min(860px, 96vw)" radius="md" centered padding="lg" styles={{body:{padding:"var(--mantine-spacing-lg)"}}} transitionProps={{duration:100}}>
-    {item&&<ObservationContent key={item.id} item={item} onClose={onClose} onChanged={onChanged} onUnauthorized={onUnauthorized} allowShare={allowShare}/>}
+    {item&&<ObservationContent key={item.id} item={item} onClose={onClose} onChanged={onChanged} onUnauthorized={onUnauthorized} allowShare={allowShare} onGalleryChanged={onGalleryChanged}/>}
   </Modal>;
 }
