@@ -28,15 +28,15 @@ export async function exportPhoto(blob:Blob,title:string,stamp:number,share:bool
   }
   downloadBlob(file,file.name);
 }
-export function MediaToolbar({hearted,onHeart,onDownload,onShare,onFullscreen,busy=false,disabled=false}:{
-  hearted?:boolean;onHeart?:()=>void;onDownload:()=>void;onShare:()=>void;onFullscreen:()=>void;busy?:boolean;disabled?:boolean;
+export function MediaToolbar({hearted,onHeart,onDownload,onShare,onFullscreen,busy=false,disabled=false,allowShare=true}:{
+  hearted?:boolean;onHeart?:()=>void;onDownload:()=>void;onShare:()=>void;onFullscreen:()=>void;busy?:boolean;disabled?:boolean;allowShare?:boolean;
 }){
   const [shareLabel,setShareLabel]=useState('Share');
   useEffect(()=>{if(!navigator.share)setShareLabel('Share (download file)');},[]);
   return <Group gap={4} wrap="nowrap" className="media-toolbar">
     {onHeart&&<Tooltip label={hearted?'Remove from gallery':'Save to gallery'}><ActionIcon variant="subtle" color={hearted?'pink':'gray'} aria-label={hearted?'Remove from gallery':'Save to gallery'} disabled={disabled||busy} onClick={onHeart}><IconHeart size={20} fill={hearted?'currentColor':'none'}/></ActionIcon></Tooltip>}
     <Tooltip label="Download"><ActionIcon variant="subtle" color="gray" aria-label="Download" disabled={disabled||busy} onClick={onDownload}><IconDownload size={20}/></ActionIcon></Tooltip>
-    <Tooltip label={shareLabel}><ActionIcon variant="subtle" color="gray" aria-label="Share" disabled={disabled||busy} onClick={onShare}><IconShare2 size={20}/></ActionIcon></Tooltip>
+    <Tooltip label={allowShare?shareLabel:'Sharing disabled for replay footage'}><ActionIcon variant="subtle" color="gray" aria-label="Share" disabled={disabled||busy||!allowShare} onClick={onShare}><IconShare2 size={20}/></ActionIcon></Tooltip>
     <Tooltip label="Fullscreen"><ActionIcon variant="subtle" color="gray" aria-label="Fullscreen" disabled={disabled} onClick={onFullscreen}><IconMaximize size={20}/></ActionIcon></Tooltip>
   </Group>;
 }
