@@ -90,6 +90,8 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         store.preserve(oid, item.observed_at, "image/jpeg", b"frame", 100)
         store.preserve_clip(oid, b"0123456789", 100)
         assert client.get("/api/journal").status_code == 401
+        window = {"start": item.observed_at - 10, "end": item.observed_at + 10, "buckets": 4}
+        assert client.get("/api/home", params=window).status_code == 401
         assert client.get(f"/api/journal/{oid}/frame").status_code == 401
         assert client.get(f"/api/journal/{oid}/clip").status_code == 401
         assert client.post("/api/session", json={"password": "owner-only"}).status_code == 403
@@ -102,6 +104,14 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         result = client.patch(f"/api/journal/{oid}", headers=headers, json={"species": None, "favorite": True})
         assert result.status_code == 200
         assert result.json()["species"] is None and result.json()["corrected"]
+        summary = client.get("/api/home", params=window)
+        assert summary.status_code == 200
+        data = summary.json()
+        assert data["captures"] == data["favorites"] == 1
+        assert data["species"] == 0
+        assert sum(data["activity"]) == 1 and len(data["activity"]) == 4
+        assert data["recent"][0]["id"] == data["saved"][0]["id"] == oid
+        assert client.get("/api/home", params={"start": 0, "end": 99999999}).status_code == 400
         frame = client.get(f"/api/journal/{oid}/frame")
         assert frame.content == b"frame" and frame.headers["cache-control"] == "no-store"
         clip = client.get(f"/api/journal/{oid}/clip", headers={"Range": "bytes=2-5"})
