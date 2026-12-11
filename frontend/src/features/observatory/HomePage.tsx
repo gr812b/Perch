@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { ActionIcon, Button, Group, Paper, SegmentedControl, SimpleGrid, Skeleton, Stack, Text, Title, Tooltip } from '@mantine/core';
-import { IconArrowRight, IconRefresh, IconStar, IconPhoto, IconVideo } from '@tabler/icons-react';
+import { IconArrowRight, IconRefresh, IconStar, IconVideo } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 import { LivePlayer } from './LivePlayer';
+import { ObservationThumbnail, observationTitle } from './ObservationMedia';
 
 export type HomeLayout = 'focus' | 'split' | 'dashboard' | 'gallery';
 type Range = '24h' | 'today' | 'week';
@@ -28,10 +29,8 @@ export function observationWindow(range: Range, now = new Date()) {
 }
 
 function Photo({ item }: { item: Observation }) {
-  const [failed, setFailed] = useState(false);
   return <div className="home-photo">
-    {failed || !(item.has_frame || item.preserved_frame) ? <div className="home-photo-missing"><IconPhoto size={22} stroke={1.5}/><Text size="xs" c="dimmed">Frame unavailable</Text></div>
-      : <img src={'/api/journal/' + item.id + (item.preserved_frame ? '/frame' : '/snapshot?height=360&bbox=false')} alt={item.species ?? 'Unidentified bird'} loading="lazy" fetchPriority="low" onError={() => setFailed(true)} />}
+    <ObservationThumbnail key={item.id+':'+item.photo_version+':'+item.preserved_frame} item={item}/>
     {item.favorite && <span className="home-photo-star"><IconStar size={15} fill="currentColor"/></span>}
     {(item.has_clip || item.preserved_clip) && <span className="home-photo-video"><IconVideo size={15}/></span>}
   </div>;
@@ -50,7 +49,7 @@ function Photos({ title, rows, loaded, failed, onOpen, onBrowse, favorites = fal
       : rows.length === 0 ? <Paper withBorder p="lg" radius="sm"><Text size="sm" c="dimmed">{failed ? 'Observations unavailable.' : favorites ? 'No favorites in this period.' : 'No imported observations in this period.'}</Text></Paper>
       : <div className="home-photos">{rows.map(item => <button key={item.id} className="home-sighting" onClick={() => onOpen(item)}>
         <Photo key={item.id + ':' + item.preserved_frame} item={item}/>
-        <div className="home-sighting-meta"><Text fw={500} size="sm" truncate>{item.species ?? 'Unknown bird'}</Text>
+        <div className="home-sighting-meta"><Text fw={500} size="sm" truncate>{observationTitle(item)}</Text>
           <Text size="xs" c="dimmed">{new Date(item.observed_at * 1000).toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'})}</Text></div>
       </button>)}</div>}
   </section>;
