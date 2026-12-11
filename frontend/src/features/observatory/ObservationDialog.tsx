@@ -110,11 +110,13 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     if(!hasClip)return;
     const controller=new AbortController();
     let url='';
-    setClipLoading(true);setClipError(false);setReady(false);setClipUrl('');setCandidate(undefined);
+    generation.current?.abort();generation.current=null;setGenerating(false);
+    setClipLoading(true);setClipError(false);setReady(false);setClipUrl('');setCandidate(undefined);setPlaying(false);setSeekingFrame(false);setFrameError(false);
     setCandidates(Array(FRAME_COUNT).fill(null));setClipDuration(0);setPlayhead(0);
     void (async()=>{
       try{
         const response=await fetch(base+'/clip',{signal:controller.signal,credentials:'same-origin'});
+        if(response.status===401){onUnauthorized();return;}
         if(!response.ok||!response.body)throw Error('Clip unavailable');
         const reader=response.body.getReader();
         const chunks:Uint8Array<ArrayBuffer>[]=[];
@@ -133,7 +135,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
       }catch{if(!controller.signal.aborted)setClipError(true);}
       finally{if(!controller.signal.aborted)setClipLoading(false);}
     })();
-    return()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
+    return()=>{controller.abort();generation.current?.abort();generation.current=null;if(url)URL.revokeObjectURL(url);};
   },[base,hasClip,retry]);
   useEffect(()=>{
     let active=true;
@@ -228,7 +230,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
     const target=Math.min(Math.max(0,v.duration-.05),Math.max(0,at));
     setPlayhead(target);setCandidate(undefined);setSeekingFrame(true);
     if(Math.abs(v.currentTime-target)<.015&&!v.seeking){updateFrame();return;}
-    v.currentTime=target;
+    try{v.currentTime=target;}catch{setSeekingFrame(false);setFrameError(true);}
   }
   async function savePhoto(){
     if(candidate&&await action('photo',undefined,candidate)){
@@ -262,7 +264,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
         onError={()=>{setClipError(true);setReady(false);}}/>}
       {clipLoading&&<div className="clip-loading"><Text size="xs">Loading recording…</Text></div>}
     </div>
-    {clipUrl&&<video ref={sampler} muted playsInline preload="auto" src={clipUrl} className="filmstrip-sampler" aria-hidden="true" tabIndex={-1} onLoadedData={()=>void generate()} onError={()=>setFrameError(true)}/>}
+    {clipUrl&&<video ref={sampler} muted playsInline preload="auto" src={clipUrl} className="filmstrip-sampler" aria-hidden="true" tabIndex={-1} onLoadedData={()=>{if(!generation.current)void generate();}} onError={()=>setFrameError(true)}/>}
     <Group justify="space-between" align="center" gap="xs">
       {hasClip&&clipError&&<Button size="xs" variant="default" onClick={()=>setRetry(x=>x+1)}>Retry video</Button>}
       {hasClip&&clipUrl&&!clipError&&<Button variant="subtle" color="gray" size="compact-sm" onClick={()=>{if(!showStill){video.current?.pause();setCandidate(undefined);}else{updateFrame();}setShowStill(v=>!v);}}>{showStill?'Back to recording':'Original photograph'}</Button>}
