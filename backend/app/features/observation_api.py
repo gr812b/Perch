@@ -39,18 +39,21 @@ class Login(BaseModel):
 class Session(BaseModel):
     authenticated: bool
     configured: bool
+    sharing_allowed: bool = False
 
 
 @router.get("/session")
 def session(request: Request) -> Session:
     a = request.app.state.auth
-    return Session(authenticated=a.logged_in(request), configured=bool(a.encoded))
+    return Session(authenticated=a.logged_in(request), configured=bool(a.encoded),
+                   sharing_allowed=not bool(request.app.state.settings.replay_profile))
 
 
 @router.post("/session")
 def login(body: Login, request: Request, response: Response) -> Session:
     request.app.state.auth.login(request, response, body.password)
-    return Session(authenticated=True, configured=True)
+    return Session(authenticated=True, configured=True,
+                   sharing_allowed=not bool(request.app.state.settings.replay_profile))
 
 
 @router.delete("/session")
@@ -423,15 +426,16 @@ def event_clip_path(item):
 @router.get("/journal/{oid}/snapshot", dependencies=[Depends(auth)], response_class=StreamingResponse)
 def snapshot(oid: int, request: Request,
              height: Annotated[int, Query(ge=144, le=1080)] = 720,
-             bbox: bool = True):
+             bbox: bool = True, native: bool = False):
     item = get_observation(request, oid)
     if item.camera != request.app.state.settings.camera:
         raise HTTPException(404, "Camera unavailable")
     # Frigate draws the tracked object's box on its own matching snapshot.
     # Never transfer that box onto a different, time-seeked recording frame.
     path = event_media_path(item, "snapshot.jpg")
-    path += f"?bbox={int(bbox)}&crop=0&timestamp=0&height={height}&quality=85"
-    if not bbox and height <= 360:
+    path += f"?bbox={int(bbox)}&crop=0&timestamp=0"
+    path += "&quality=95" if native else f"&height={height}&quality=85"
+    if not native and not bbox and height <= 360:
         state = configured(request)
         try:
             return Response(state.upstream.thumbnail(path, item.end is not None), media_type="image/jpeg")
