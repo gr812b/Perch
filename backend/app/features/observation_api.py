@@ -398,6 +398,14 @@ def snapshot(oid: int, request: Request,
     # Never transfer that box onto a different, time-seeked recording frame.
     path = event_media_path(item, "snapshot.jpg")
     path += f"?bbox={int(bbox)}&crop=0&timestamp=0&height={height}&quality=85"
+    if not bbox and height <= 360:
+        state = configured(request)
+        try:
+            return Response(state.upstream.thumbnail(path, item.end is not None), media_type="image/jpeg")
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(404 if exc.response.status_code == 404 else 502, "Thumbnail unavailable") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(502, "Thumbnail unavailable") from exc
     return relay(request, path, {"image/jpeg"})
 
 
