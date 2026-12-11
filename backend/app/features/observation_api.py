@@ -328,7 +328,7 @@ def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
         data = base64.b64decode(body.jpeg, validate=True)
         thumbnail = base64.b64decode(body.thumbnail, validate=True)
         for value, cap in ((data, 600000), (thumbnail, 70000)):
-            if len(value) > cap or not value.startswith(b"\\xff\\xd8\\xff") or not value.endswith(b"\\xff\\xd9"):
+            if len(value) > cap or not value.startswith(b"\xff\xd8\xff") or not value.endswith(b"\xff\xd9"):
                 raise ValueError("Invalid JPEG")
     except (ValueError, binascii.Error) as exc:
         raise HTTPException(400, "Invalid or oversized JPEG photograph") from exc
