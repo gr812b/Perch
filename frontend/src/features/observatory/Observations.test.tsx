@@ -4,10 +4,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { api } from '../../api/client';
 import { ObservationsPage } from './ObservationsPage';
 import { StatisticsPage, timelineLanes } from './StatisticsPage';
+import { GalleryPage } from './GalleryPage';
 import { ObservationDialog, filmstripOffsets } from './ObservationDialog';
 import type { Observation } from './ObservationMedia';
 
-vi.mock('../../api/client', () => ({api:{GET:vi.fn(),PATCH:vi.fn()}}));
+vi.mock('../../api/client', () => ({api:{GET:vi.fn(),PATCH:vi.fn(),DELETE:vi.fn(),POST:vi.fn()}}));
 const get=vi.mocked(api.GET);
 const patch=vi.mocked(api.PATCH);
 const bird:Observation={id:7,site:'lab',provider:'test',source_id:'7',camera:'backyard',event_id:'123-abc',
@@ -70,4 +71,17 @@ test('filmstrip covers the entire clip and is present before media loads',()=>{
   render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
   expect(screen.getByText('Photographs')).toBeTruthy();
   expect(screen.getAllByRole('button',{name:/Frame [1-7] loading/})).toHaveLength(7);
+});
+
+test('gallery opens an independent saved photograph and links to its observation',async()=>{
+  const photo={id:21,observation_id:7,digest:'abc',source_key:'clip:5000',clip_offset:5,saved_at:1234,media_type:'image/jpeg',bytes:100,observed_at:1234,title:'Morning jay',species:'Jay'};
+  get.mockImplementation(async path=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:{items:[photo],next_before:null},response:new Response()} as never));
+  const open=vi.fn();
+  render(<MantineProvider><GalleryPage onOpen={open} onUnauthorized={vi.fn()}/></MantineProvider>);
+  fireEvent.click(await screen.findByRole('button',{name:'Open Morning jay 21'}));
+  expect(await screen.findByRole('button',{name:'Download'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Share'})).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Fullscreen'})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Open observation'}));
+  expect(open).toHaveBeenCalledWith(7);
 });
