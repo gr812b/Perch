@@ -1,6 +1,8 @@
 """Exercise durable provider, owner and media boundaries without network or datasets."""
 import base64
+import io
 import time
+import zipfile
 from datetime import UTC, datetime
 
 import httpx
@@ -131,6 +133,29 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert selected.status_code == 200 and selected.json()["photo_version"]
         assert client.get(f"/api/journal/{oid}/photo?thumbnail=true").content == jpeg
         assert store.frame(oid)["data"] == b"frame"
+        photo_body = {"source": "clip", "clip_offset": 3.5, "jpeg": encoded, "thumbnail": encoded}
+        assert client.post(f"/api/journal/{oid}/gallery", json=photo_body).status_code == 403
+        first = client.post(f"/api/journal/{oid}/gallery", headers=headers, json=photo_body)
+        assert first.status_code == 200
+        pid = first.json()["id"]
+        assert client.post(f"/api/journal/{oid}/gallery", headers=headers, json=photo_body).json()["id"] == pid
+        second = client.post(f"/api/journal/{oid}/gallery", headers=headers,
+                             json={**photo_body, "clip_offset": 7.5})
+        assert second.status_code == 200 and second.json()["id"] != pid
+        other_id = second.json()["id"]
+        assert len(client.get("/api/gallery").json()["items"]) == 2
+        assert client.get(f"/api/gallery/{pid}/image").content == jpeg
+        assert client.get(f"/api/gallery/{pid}/image?thumbnail=true").content == jpeg
+        assert store.gallery_media("other-site", pid) is None
+        assert not store.gallery_remove("other-site", pid)
+        archive = client.post("/api/gallery/export", headers=headers, json={"ids": [pid, other_id]})
+        assert archive.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as zipped:
+            assert zipped.read(f"Perch-{pid}.jpg") == jpeg
+            assert len(zipped.namelist()) == 2
+        assert client.delete(f"/api/gallery/{pid}", headers=headers).status_code == 204
+        assert client.get(f"/api/gallery/{pid}/image").status_code == 404
+        assert client.get(f"/api/journal/{oid}/photo").content == jpeg
         assert store.evidence("lab", oid)["revisions"][0]["payload"] == {"source": "synthetic fixture"}
         stats = client.get("/api/statistics", params={
             "day": datetime.fromtimestamp(item.observed_at, UTC).date().isoformat(),
@@ -165,6 +190,8 @@ def test_owner_http_media_and_access_denial(tmp_path, monkeypatch):
         assert client.get("/api/recording", params={"start": 0, "end": 10000}).status_code == 400
         assert client.delete("/api/session", headers=headers).status_code == 200
         assert client.get("/api/journal").status_code == 401
+        assert client.get(f"/api/gallery/{other_id}/image").status_code == 401
+        assert client.get("/api/gallery").status_code == 401
 
 
 def test_coverage_union_and_time_order(tmp_path):
@@ -189,6 +216,7 @@ def test_v1_migration_preserves_original_evidence_and_backup(tmp_path):
     store.preserve(oid, 100, "image/jpeg", b"original", 1000)
     # Reconstruct the actual v1 shape, then exercise the real startup migration.
     with store.connect() as db:
+        db.execute("DROP TABLE gallery_photos")
         db.execute("DROP TABLE chosen_photos")
         db.execute("ALTER TABLE observations DROP COLUMN title")
         db.execute("PRAGMA user_version=1")
@@ -206,3 +234,26 @@ def test_v1_migration_preserves_original_evidence_and_backup(tmp_path):
     restored = Store(backup)
     assert restored.get("lab", oid).title == "Morning jay"
     assert restored.chosen_photo(oid) == b"new"
+
+
+def test_v2_gallery_migration_and_budget(tmp_path):
+    path = tmp_path / "journal.sqlite3"
+    store = Store(path)
+    oid = store.ingest(Capture(site="lab", provider="test", source_id="1", camera="backyard",
+                               observed_at=100), {"original": True})
+    store.choose_photo("lab", oid, 1.5, b"cover", b"thumb", 100)
+    with store.connect() as db:
+        db.execute("DROP TABLE gallery_photos")
+        db.execute("PRAGMA user_version=2")
+    migrated = Store(path)
+    assert migrated.chosen_photo(oid) == b"cover"
+    photo = migrated.gallery_save("lab", oid, "clip:2000", 2.0, "image/jpeg", b"frame", b"thumb", 100)
+    assert migrated.gallery_media("lab", photo["id"])["data"] == b"frame"
+    import pytest
+    with pytest.raises(ValueError, match="budget"):
+        migrated.gallery_save("lab", oid, "clip:3000", 3.0, "image/jpeg", b"frame", b"thumb", 20)
+    target = tmp_path / "backup.sqlite3"
+    migrated.backup(target)
+    from app.features.observation_admin import validate
+    validate(target)
+    assert Store(target).gallery_media("lab", photo["id"])["data"] == b"frame"

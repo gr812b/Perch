@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
-import { IconHome, IconPhoto, IconChartBar, IconLogout, IconFeather } from '@tabler/icons-react';
+import { IconHome, IconPhoto, IconChartBar, IconLogout, IconHeart } from '@tabler/icons-react';
+import { GalleryPage } from './GalleryPage';
 import { HomePage } from './HomePage';
 import { ObservationsPage } from './ObservationsPage';
 import { StatisticsPage } from './StatisticsPage';
@@ -12,10 +13,11 @@ import { api } from '../../api/client';
 const mutation={'X-Perch-Request':'1'};
 export function Observatory(){
   const [session,setSession]=useState<'loading'|'signed-in'|'signed-out'|'unconfigured'|'error'>('loading');
+  const [allowShare,setAllowShare]=useState(false);
   const [password,setPassword]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
-  const [tab,setTab]=useState<'Today'|'Journal'|'Explore'>('Today');
+  const [tab,setTab]=useState<'Today'|'Journal'|'Explore'|'Gallery'>('Today');
   const [navOpen,setNavOpen]=useState(false);
   const [revision,setRevision]=useState(0);
   const [initialFavorites,setInitialFavorites]=useState(false);
@@ -26,6 +28,7 @@ export function Observatory(){
     try{
       const r=await api.GET('/api/session');
       if(!r.data)throw new Error();
+      setAllowShare(!!r.data.sharing_allowed);
       setSession(!r.data.configured?'unconfigured':r.data.authenticated?'signed-in':'signed-out');
     }catch{setSession('error');}
   },[]);
@@ -35,7 +38,7 @@ export function Observatory(){
     try{
       const r=await api.POST('/api/session',{body:{password},headers:mutation});
       if(!r.data?.authenticated)throw new Error();
-      setPassword('');setSession('signed-in');
+      setAllowShare(!!r.data.sharing_allowed);setPassword('');setSession('signed-in');
     }catch{setError('Could not sign in. Check your password.');}
     finally{setBusy(false);}
   }
@@ -67,21 +70,22 @@ export function Observatory(){
     {session==='loading'?<p>Checking connection…</p>:session==='unconfigured'?<p>The owner has not configured access yet.</p>:session==='error'?<><p>Unable to connect.</p><button onClick={()=>void checkSession()}>Retry</button></>:<form onSubmit={login}><label>Owner password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy}>Sign in</button></form>}
     {error&&<p role="alert" className="error">{error}</p>}
   </main>;
-  const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Explore',label:'Statistics',icon:IconChartBar}] as const;
+  const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Gallery',label:'Gallery',icon:IconHeart},{tab:'Explore',label:'Statistics',icon:IconChartBar}] as const;
   return <AppShell navbar={{width:224,breakpoint:'sm',collapsed:{mobile:!navOpen}}} header={{height:{base:52,sm:0}}} padding={{base:'md',md:'xl'}} className="observatory-app">
     <AppShell.Header hiddenFrom="sm"><Group h="100%" px="md"><Burger opened={navOpen} onClick={()=>setNavOpen(v=>!v)} size="sm" aria-label="Toggle navigation"/><Text fw={650}>Perch</Text></Group></AppShell.Header>
     <AppShell.Navbar p="md" className="perch-sidebar">
-      <Group gap="xs" mb="xl"><IconFeather size={25} stroke={1.7}/><Title order={2} size="h3">Perch</Title></Group>
+      <Group gap="xs" mb="xl"><img src="/perch.svg" width={29} height={29} alt=""/><Title order={2} size="h3">Perch</Title></Group>
       <AppShell.Section grow><Stack gap={3}>{navItems.map(item=><NavLink key={item.tab} label={item.label} active={tab===item.tab} leftSection={<item.icon size={19} stroke={1.7}/>} onClick={()=>{if(item.tab!=='Journal')setInitialFavorites(false);setTab(item.tab);close();setNavOpen(false);setError('');}}/>)}</Stack>
       </AppShell.Section>
-      <AppShell.Section><Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={()=>void logout()}>Sign out</Button></AppShell.Section>
+      <AppShell.Section><Text size="xs" c="dimmed" ta="center" mb="sm">Made for Dad, by Kai.<br/>Christmas 2026</Text><Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={()=>void logout()}>Sign out</Button></AppShell.Section>
     </AppShell.Navbar>
     <AppShell.Main>
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
       {tab==='Today'&&<HomePage layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Journal'&&<ObservationsPage initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
+      {tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
-      <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized}/>
+      <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare}/>
     </AppShell.Main>
   </AppShell>;
 }

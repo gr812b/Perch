@@ -3,10 +3,12 @@ import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Modal, SegmentedC
 import { IconCheck, IconPencil, IconPhoto, IconStar, IconX } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
+import { MediaToolbar, expandMedia, exportPhoto, mediaFilename, readMedia } from './MediaToolbar';
 import { durationLabel, observationDate, observationTitle, type Observation } from './ObservationMedia';
 
 type Edit = components['schemas']['Edit'];
-type Candidate = {offset:number; jpeg:string; thumbnail:string};
+type Candidate = {offset:number; jpeg:string; thumbnail:string; full:string};
+type GalleryPhoto=components['schemas']['GalleryPhoto'];
 const mutation={'X-Perch-Request':'1'};
 const formatOffset=(s:number)=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 const FRAME_COUNT=7;
@@ -29,7 +31,7 @@ function jpeg(video: HTMLVideoElement,maxWidth:number,maxLength:number) {
   throw new Error('Image too large');
 }
 function capture(video:HTMLVideoElement):Candidate {
-  return {offset:video.currentTime,jpeg:jpeg(video,1600,800000),thumbnail:jpeg(video,320,90000)};
+  return {offset:video.currentTime,jpeg:jpeg(video,1600,800000),thumbnail:jpeg(video,320,90000),full:jpeg(video,8192,5500000)};
 }
 function seek(video:HTMLVideoElement,at:number,signal:AbortSignal):Promise<void>{
   if(signal.aborted)return Promise.reject(new Error('Cancelled'));
@@ -53,8 +55,8 @@ function seek(video:HTMLVideoElement,at:number,signal:AbortSignal):Promise<void>
   });
 }
 
-function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
-  item:Observation;onChanged:(item:Observation)=>void;onClose:()=>void;onUnauthorized:()=>void;
+function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare}:{
+  item:Observation;onChanged:(item:Observation)=>void;onClose:()=>void;onUnauthorized:()=>void;allowShare:boolean;
 }){
   const [mode,setMode]=useState<'photo'|'video'>('photo');
   const [title,setTitle]=useState(item.title??'');
@@ -75,6 +77,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
   const attempted=useRef(false);
   const [candidate,setCandidate]=useState<Candidate>();
   const [busy,setBusy]=useState(false);
+  const [gallery,setGallery]=useState<GalleryPhoto[]>([]);
+  const [mediaBusy,setMediaBusy]=useState(false);
+  const [expanded,setExpanded]=useState(false);
+  const stage=useRef<HTMLDivElement>(null);
   const [error,setError]=useState('');
   const video=useRef<HTMLVideoElement>(null);
   const generation=useRef<AbortController|null>(null);
@@ -82,12 +88,61 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current?.abort();};},[]);
   const base='/api/journal/'+item.id;
   const hasClip=item.has_clip||item.preserved_clip;
+  const source=candidate?'clip':box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
+  const sourceKey=candidate?'clip:'+Math.round(candidate.offset*1000):source==='chosen'?'chosen:'+item.photo_version:source;
+  const saved=gallery.find(p=>p.source_key===sourceKey);
   const photoSrc=candidate?'data:image/jpeg;base64,'+candidate.jpeg
     :box?base+'/snapshot?height=1080&bbox=true'
     :item.photo_version?base+'/photo?v='+item.photo_version
     :item.preserved_frame?base+'/frame':base+'/snapshot?height=1080&bbox=false';
 
   useEffect(()=>{setPhotoError(false);},[photoSrc]);
+  useEffect(()=>{
+    let active=true;
+    void Promise.resolve(api.GET('/api/gallery',{params:{query:{observation_id:item.id,limit:100}}})).then(r=>{if(active&&r?.data)setGallery(r.data.items);}).catch(()=>{});
+    return()=>{active=false;};
+  },[item.id]);
+  const cleanSrc=candidate?'data:image/jpeg;base64,'+candidate.full
+    :source==='chosen'?base+'/photo?v='+item.photo_version
+    :source==='original'?base+'/frame':base+'/snapshot?native=true&bbox=false';
+  async function toggleHeart(){
+    if(mediaBusy)return;
+    setMediaBusy(true);setError('');
+    try{
+      if(saved){
+        const r=await api.DELETE('/api/gallery/{pid}',{params:{path:{pid:saved.id}},headers:mutation});
+        if(!r.response.ok)throw Error();
+        setGallery(old=>old.filter(p=>p.id!==saved.id));
+      }else{
+        let thumbnail=candidate?.thumbnail;
+        if(!thumbnail){
+          const image=new Image();image.src=cleanSrc;await image.decode();
+          const canvas=document.createElement('canvas');
+          const scale=Math.min(1,320/Math.max(image.naturalWidth,image.naturalHeight));
+          canvas.width=Math.max(1,Math.round(image.naturalWidth*scale));canvas.height=Math.max(1,Math.round(image.naturalHeight*scale));
+          const ctx=canvas.getContext('2d');if(!ctx)throw Error();ctx.drawImage(image,0,0,canvas.width,canvas.height);
+          thumbnail=canvas.toDataURL('image/jpeg',.75).split(',')[1];
+        }
+        const r=await api.POST('/api/journal/{oid}/gallery',{params:{path:{oid:item.id}},headers:mutation,body:{source,clip_offset:candidate?.offset,jpeg:candidate?.full,thumbnail,version:source==='chosen'?item.photo_version:undefined}});
+        if(!r.data)throw Error();setGallery(old=>[r.data!,...old.filter(p=>p.id!==r.data!.id)]);
+      }
+    }catch{if(mounted.current)setError('Could not update gallery. The photo may be unavailable or storage full.');}
+    finally{if(mounted.current)setMediaBusy(false);}
+  }
+  async function exportCurrent(share:boolean){
+    if(mediaBusy||(share&&!allowShare))return;
+    setMediaBusy(true);setError('');
+    try{
+      if(mode==='video'&&!share){
+        const link=document.createElement('a');link.href=base+'/clip';link.download=mediaFilename(observationTitle(item),item.observed_at,'mp4');document.body.appendChild(link);link.click();link.remove();
+      }else{
+        const blob=await readMedia(mode==='video'?base+'/clip':saved?'/api/gallery/'+saved.id+'/image':cleanSrc);
+        await exportPhoto(blob,observationTitle(item),item.observed_at,share,candidate?'frame-'+Math.round(candidate.offset*1000):'');
+      }
+    }catch{if(mounted.current)setError('Media could not be exported.');}
+    finally{if(mounted.current)setMediaBusy(false);}
+  }
+  async function fullscreen(){if(!await expandMedia(stage.current))setExpanded(v=>!v);}
 
   async function action(kind:'edit'|'frame'|'clip'|'photo',changes?:Partial<Edit>,frame?:Candidate){
     if(busy)return false;
@@ -198,16 +253,18 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
       <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Close observation" onClick={onClose}><IconX size={21}/></ActionIcon>
     </Group>
     {error&&<Alert color="red">{error}</Alert>}
-    <div className="observation-media-stage">
+    <div ref={stage} className={"observation-media-stage"+(expanded?" media-expanded":"")}>
+      {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
       {mode==='photo'&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
         :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
       {hasClip&&<video className="dialog-video" ref={video} controls playsInline preload="auto" src={base+'/clip'} style={mode==='photo'?{position:'absolute',width:1,height:1,opacity:0,pointerEvents:'none'}:undefined} tabIndex={mode==='photo'?-1:0} aria-hidden={mode==='photo'} onLoadedMetadata={e=>{const duration=e.currentTarget.duration;if(Number.isFinite(duration)&&duration>0)setClipDuration(duration);}} onLoadedData={()=>setReady(true)} onError={()=>{cancelSampling();setClipError(true);setReady(false);}}/>}
       {mode==='video'&&clipError&&<Text p="md" c="dimmed" size="sm">Clip unavailable.</Text>}
     </div>
-    <Group justify="space-between" align="center">
+    <Group justify="space-between" align="center" gap="xs">
       <SegmentedControl size="sm" value={mode} onChange={switchMode} data={[{value:'photo',label:'Photo'},{value:'video',label:'Video',disabled:!hasClip}]}/>
       {mode==='photo'&&!candidate&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>setBox(e.currentTarget.checked)}/>}
       {mode==='video'&&<Button variant="light" size="xs" disabled={!ready||clipError} onClick={fromVideo}>Use current frame</Button>}
+      <MediaToolbar hearted={!!saved} onHeart={mode==='photo'?()=>void toggleHeart():undefined} onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} busy={mediaBusy} allowShare={allowShare} disabled={mode==='photo'?photoError:clipError||!hasClip}/>
     </Group>
     <Stack gap={6} className="observation-filmstrip">
       <Group justify="space-between" gap="xs" wrap="nowrap">
@@ -245,10 +302,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized}:{
   </Stack>;
 }
 
-export function ObservationDialog({item,onClose,onChanged,onUnauthorized}:{
-  item:Observation|undefined;onClose:()=>void;onChanged:(item:Observation)=>void;onUnauthorized:()=>void;
+export function ObservationDialog({item,onClose,onChanged,onUnauthorized,allowShare=true}:{
+  item:Observation|undefined;onClose:()=>void;onChanged:(item:Observation)=>void;onUnauthorized:()=>void;allowShare?:boolean;
 }){
   return <Modal opened={!!item} onClose={onClose} withCloseButton={false} title="Observation" classNames={{header:'observation-dialog-header',content:'observation-dialog-content'}} size="min(860px, 96vw)" radius="md" centered padding="lg" styles={{body:{padding:"var(--mantine-spacing-lg)"}}} transitionProps={{duration:100}}>
-    {item&&<ObservationContent key={item.id} item={item} onClose={onClose} onChanged={onChanged} onUnauthorized={onUnauthorized}/>}
+    {item&&<ObservationContent key={item.id} item={item} onClose={onClose} onChanged={onChanged} onUnauthorized={onUnauthorized} allowShare={allowShare}/>}
   </Modal>;
 }
