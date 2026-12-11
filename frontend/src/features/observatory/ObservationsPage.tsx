@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActionIcon, Alert, Button, Checkbox, Group, Loader, Paper, Select, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Button, Checkbox, Group, Loader, Paper, Select, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconChevronRight, IconRefresh, IconStar, IconVideo } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
@@ -83,6 +83,5 @@ export function ObservationsPage({initialFavorites, onOpen, onUnauthorized, revi
     {loading && <Group justify="center" p="md"><Loader size="sm"/></Group>}
     {!loading && !error && !items.length && <Paper withBorder p="xl"><Text c="dimmed">No matching observations.</Text></Paper>}
     {cursor!=null && <Group justify="center" mt="lg"><Button variant="default" loading={loading} onClick={()=>void load(cursor)}>Load more</Button></Group>}
-    <Stack gap={0}/>
   </div>;
 }
