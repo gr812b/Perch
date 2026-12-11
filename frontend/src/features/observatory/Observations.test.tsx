@@ -17,13 +17,16 @@ const bird:Observation={id:7,site:'lab',provider:'test',source_id:'7',camera:'ba
 afterEach(()=>{cleanup();get.mockReset();patch.mockReset();});
 
 test('chronological rows use the chosen thumbnail and open the selected observation',async()=>{
-  get.mockImplementation(async (path)=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:{items:[bird],next_before:null},response:new Response()} as never));
+  get.mockImplementation(async (path)=>({data:path==='/api/counts'?[{species:'Jay',captures:1}]:path==='/api/journal-days'?[{day:'1970-01-01',captures:1},{day:'1969-12-31',captures:5}]:{items:[bird],next_before:null},response:new Response()} as never));
   const open=vi.fn();
   render(<MantineProvider><ObservationsPage initialFavorites={false} onOpen={open} onUnauthorized={vi.fn()} revision={0}/></MantineProvider>);
   const row=await screen.findByRole('button',{name:/Morning jay/});
   expect(row.querySelector('img')?.getAttribute('src')).toContain('/photo?thumbnail=true');
   fireEvent.click(row);
   expect(open).toHaveBeenCalledWith(bird);
+  fireEvent.click(screen.getByRole('button',{name:'Collapse all'}));
+  expect(screen.queryByRole('button',{name:/Morning jay/})).toBeNull();
+  expect(screen.getAllByRole('button',{name:/observations$/})).toHaveLength(2);
 });
 
 test('overlapping tracks are clickable in distinct lanes',async()=>{
@@ -61,6 +64,8 @@ test('timeline zoom excludes outside events and clips intersecting tracks',()=>{
   expect(rows[0].entries.map(e=>e.event.id)).toEqual([2,3]);
   expect(rows[0].entries[0]).toMatchObject({a:200,b:350});
   expect(timelineLanes(events,1100,1200)).toEqual([]);
+  expect(rows[0].entries[0].b-rows[0].entries[0].a).toBe(150);
+  expect(rows[0].entries[1].hasInterval).toBe(false);
 });
 
 test('filmstrip covers the entire clip and is present before media loads',()=>{
