@@ -8,14 +8,43 @@ export function LivePlayer() {
   const ref = useRef<HTMLVideoElement>(null);
   const [connection, setConnection] = useState<Connection>('connecting');
   const [attempt, retry] = useState(0);
+  const [fallback, setFallback] = useState(false);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     const video: HTMLVideoElement = element;
     const Media = window.MediaSource;
-    if (!Media || !Media.isTypeSupported('video/mp4; codecs="avc1.640033,mp4a.40.2"')) {
-      setConnection('unavailable');
-      return;
+    const nativeHls = !!video.canPlayType('application/vnd.apple.mpegurl');
+    const mseSupported = !!Media && ['avc1.640033','avc1.64002A','avc1.640029','avc1.42001f'].some(codec => Media.isTypeSupported('video/mp4; codecs="'+codec+'"'));
+    // Safari's native HLS does not depend on desktop MediaSource support.
+    if (nativeHls || fallback || !mseSupported) {
+      let disposed=false;
+      let destroy=()=>{};
+      setConnection('connecting');
+      const failed=()=>{if(!disposed)setConnection('unavailable');};
+      const timer=window.setTimeout(failed,25000);
+      video.onplaying=()=>{clearTimeout(timer);setConnection('live');};
+      video.onerror=failed;
+      const url='/api/live-hls/stream.m3u8';
+      if(nativeHls){
+        video.src=url;
+        void video.play().catch(()=>{});
+      }else{
+        void import('hls.js').then(({default:Hls})=>{
+          if(disposed)return;
+          if(!Hls.isSupported()){failed();return;}
+          const hls=new Hls({liveSyncDurationCount:2,maxBufferLength:8,backBufferLength:10});
+          destroy=()=>hls.destroy();
+          hls.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal)failed();});
+          hls.loadSource(url);
+          hls.attachMedia(video);
+          hls.on(Hls.Events.MANIFEST_PARSED,()=>{void video.play().catch(()=>{});});
+        }).catch(failed);
+      }
+      return ()=>{
+        disposed=true;clearTimeout(timer);destroy();video.onplaying=null;video.onerror=null;
+        video.pause();video.removeAttribute('src');video.load();
+      };
     }
     let disposed = false;
     let retries = 0;
@@ -57,7 +86,7 @@ export function LivePlayer() {
         if (++retries <= 4) {
           setConnection('reconnecting');
           timer = window.setTimeout(connect, Math.min(10000, 1000 * 2 ** retries));
-        } else setConnection('unavailable');
+        } else setFallback(true);
       }
       function drain() {
         if (!buffer || buffer.updating || failed || disposed) return;
@@ -127,7 +156,7 @@ export function LivePlayer() {
       video.onplaying = null;
       video.onerror = null;
     };
-  }, [attempt]);
+  }, [attempt, fallback]);
   return <div className="live-player">
     <Group justify="space-between" mb="sm" wrap="nowrap">
       <Title order={3} size="h4">Camera</Title>
@@ -136,7 +165,7 @@ export function LivePlayer() {
           <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
           {connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : connection === 'reconnecting' ? 'Reconnecting' : 'Offline'}
         </Text>
-        {connection === 'unavailable' && <Button size="compact-xs" variant="subtle" onClick={() => retry(x => x + 1)}>Retry</Button>}
+        {connection === 'unavailable' && <Button size="compact-xs" variant="subtle" onClick={() => {setFallback(false);retry(x => x + 1);}}>Retry</Button>}
       </Group>
     </Group>
     <video className="live-frame" ref={ref} controls autoPlay muted playsInline poster="/api/preview" aria-label="Live camera video" />
