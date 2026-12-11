@@ -37,8 +37,8 @@ function Photo({ item }: { item: Observation }) {
   </div>;
 }
 
-function Photos({ title, rows, loaded, onOpen, onBrowse, favorites = false }: {
-  title: string; rows: Observation[]; loaded: boolean;
+function Photos({ title, rows, loaded, failed, onOpen, onBrowse, favorites = false }: {
+  title: string; rows: Observation[]; loaded: boolean; failed: boolean;
   onOpen: (item: Observation) => void; onBrowse: (favorites: boolean) => void; favorites?: boolean;
 }) {
   return <section className={favorites ? 'home-favorites' : 'home-recent'}>
@@ -47,7 +47,7 @@ function Photos({ title, rows, loaded, onOpen, onBrowse, favorites = false }: {
       <Button variant="subtle" color="gray" size="compact-sm" rightSection={<IconArrowRight size={15}/>} onClick={() => onBrowse(favorites)}>View all</Button>
     </Group>
     {!loaded ? <SimpleGrid cols={{base: 2, sm: 4}}>{[0,1,2,3].map(i => <Skeleton key={i} height={120}/>)}</SimpleGrid>
-      : rows.length === 0 ? <Paper withBorder p="lg" radius="sm"><Text size="sm" c="dimmed">{favorites ? 'No favorites in this period.' : 'No imported observations in this period.'}</Text></Paper>
+      : rows.length === 0 ? <Paper withBorder p="lg" radius="sm"><Text size="sm" c="dimmed">{failed ? 'Observations unavailable.' : favorites ? 'No favorites in this period.' : 'No imported observations in this period.'}</Text></Paper>
       : <div className="home-photos">{rows.map(item => <button key={item.id} className="home-sighting" onClick={() => onOpen(item)}>
         <Photo key={item.id + ':' + item.preserved_frame} item={item}/>
         <div className="home-sighting-meta"><Text fw={500} size="sm" truncate>{item.species ?? 'Unknown bird'}</Text>
@@ -107,18 +107,18 @@ export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, r
           <div className="home-metrics">{([
             ['Captures', summary?.captures], ['Species', summary?.species], ['Favorites', summary?.favorites],
           ] as const).map(([label,value]) => <Stack key={label} gap={4}><Text size="xs" c="dimmed">{label}</Text>
-            {value === undefined ? <Skeleton height={28} width={48}/> : <Text className="home-number" fw={600}>{value.toLocaleString()}</Text>}</Stack>)}</div>
+            {value === undefined ? failed ? <Text c="dimmed">Unavailable</Text> : <Skeleton height={28} width={48}/> : <Text className="home-number" fw={600}>{value.toLocaleString()}</Text>}</Stack>)}</div>
           <Text size="xs" c="dimmed" mt="sm">Imported captures, not individual birds. Unknown species excluded from species count.</Text>
         </Paper>
         <Paper withBorder radius="sm" p="md" mt="md">
           <Group justify="space-between" mb="xs"><Text fw={500} size="sm">Activity</Text><Text size="xs" c="dimmed">Captures</Text></Group>
           {summary ? <><div className="home-chart" role="img" aria-label={'Capture counts by time: ' + summary.activity.join(', ')}>
             {summary.activity.map((count,i) => <div key={i} className="home-chart-column" title={bucketLabel(i) + ': ' + count + ' captures'}><div style={{height: count ? Math.max(3,count/max*100)+'%' : '1px'}} className={count ? 'home-bar' : 'home-bar empty'}/></div>)}
-          </div><Group justify="space-between" mt={6}><Text size="xs" c="dimmed">{bucketLabel(0)}</Text><Text size="xs" c="dimmed">Now</Text></Group></> : <Skeleton height={100}/>}
+          </div><Group justify="space-between" mt={6}><Text size="xs" c="dimmed">{bucketLabel(0)}</Text><Text size="xs" c="dimmed">Now</Text></Group></> : failed ? <Text size="sm" c="dimmed">Activity unavailable</Text> : <Skeleton height={100}/>}
         </Paper>
       </section>
-      <Photos title="Recent observations" rows={summary?.recent ?? []} loaded={!!summary || failed} onOpen={onOpen} onBrowse={onBrowse}/>
-      <Photos title="Favorites" rows={summary?.saved ?? []} loaded={!!summary || failed} onOpen={onOpen} onBrowse={onBrowse} favorites/>
+      <Photos title="Recent observations" rows={summary?.recent ?? []} loaded={!!summary || failed} failed={failed} onOpen={onOpen} onBrowse={onBrowse}/>
+      <Photos title="Favorites" rows={summary?.saved ?? []} loaded={!!summary || failed} failed={failed} onOpen={onOpen} onBrowse={onBrowse} favorites/>
     </div>
   </div>;
 }
