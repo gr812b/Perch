@@ -17,9 +17,12 @@ def validate(path):
     with closing(sqlite3.connect(path)) as db:
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("Backup integrity check failed")
-        if db.execute("PRAGMA user_version").fetchone()[0] != 1:
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if version not in (1, 2):
             raise ValueError("Unsupported backup schema")
         required = {"observations", "revisions", "annotations", "frames", "clips", "state", "sessions"}
+        if version == 2:
+            required.add("chosen_photos")
         actual = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not required <= actual:
             raise ValueError("Not a Perch journal database")
