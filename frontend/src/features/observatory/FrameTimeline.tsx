@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject, PointerEvent } from 'react';
 import { ActionIcon, Group, Text, Tooltip } from '@mantine/core';
-import { IconHeart, IconPlayerPlay, IconPlayerPause, IconPlayerSkipBack, IconPlayerSkipForward } from '@tabler/icons-react';
+import { IconHeart, IconPlayerPlay, IconPlayerPause, IconPlayerSkipBack, IconPlayerSkipForward, IconVolume, IconVolumeOff } from '@tabler/icons-react';
 import { useRecordingSource } from './useRecordingSource';
 
 type SavedFrame={id:number;offset:number};
@@ -58,6 +58,8 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
   const [previews,setPreviews]=useState<Preview[]>(()=>cache.get(key)?.previews??[]);
   const [interval,setIntervalValue]=useState(()=>cache.get(key)?.interval||0);
   const [playing,setPlaying]=useState(false);
+  const [muted,setMuted]=useState(false);
+  const lastDragSeek=useRef(0);
   const [samplerReady,setSamplerReady]=useState(false);
   const sampler=useRef<HTMLVideoElement>(null);
   const callbacks=useRef({onCadence,onUnauthorized,onSeek});
@@ -68,9 +70,9 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
   const dragRef=useRef<number|null>(null);
   useEffect(()=>{
     const v=video.current;if(!v)return;
-    const sync=()=>setPlaying(!v.paused&&!v.ended);
-    v.addEventListener('play',sync);v.addEventListener('pause',sync);v.addEventListener('ended',sync);
-    sync();return()=>{v.removeEventListener('play',sync);v.removeEventListener('pause',sync);v.removeEventListener('ended',sync);};
+    const sync=()=>{setPlaying(!v.paused&&!v.ended);setMuted(v.muted);};
+    v.addEventListener('play',sync);v.addEventListener('pause',sync);v.addEventListener('ended',sync);v.addEventListener('volumechange',sync);
+    sync();return()=>{v.removeEventListener('play',sync);v.removeEventListener('pause',sync);v.removeEventListener('ended',sync);v.removeEventListener('volumechange',sync);};
   },[video]);
   useEffect(()=>{
     const found=cache.get(key);
@@ -145,8 +147,8 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
       {cover!=null&&<span className="frame-cover-marker" style={{left:fraction(cover)+'%'}} title="Cover photograph"/>}
     </div>
     <div className="frame-track" role="slider" tabIndex={0} aria-label="Recording timeline" aria-valuemin={0} aria-valuemax={duration} aria-valuenow={displayed} aria-valuetext={format(displayed)}
-      onPointerDown={e=>{if(duration<=0)return;video.current?.pause();e.currentTarget.setPointerCapture(e.pointerId);const at=target(e);dragRef.current=at;setDrag(at);callbacks.current.onSeek(at);}}
-      onPointerMove={e=>{if(dragRef.current==null)return;const at=target(e);dragRef.current=at;setDrag(at);}}
+      onPointerDown={e=>{if(duration<=0)return;video.current?.pause();e.currentTarget.setPointerCapture(e.pointerId);const at=target(e);dragRef.current=at;setDrag(at);lastDragSeek.current=performance.now();callbacks.current.onSeek(at);}}
+      onPointerMove={e=>{if(dragRef.current==null)return;const at=target(e);dragRef.current=at;setDrag(at);if(!video.current?.seeking&&performance.now()-lastDragSeek.current>120){lastDragSeek.current=performance.now();callbacks.current.onSeek(at);}}}
       onPointerUp={e=>{if(dragRef.current==null)return;const at=target(e);dragRef.current=null;setDrag(null);callbacks.current.onSeek(at);}}
       onPointerCancel={()=>{dragRef.current=null;setDrag(null);}}
       onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1);}else if(e.key==='Home'||e.key==='End'){e.preventDefault();callbacks.current.onSeek(e.key==='Home'?0:Math.max(0,duration-.001));}}}>
@@ -159,6 +161,7 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
         <Tooltip label={interval?'Previous frame':'Previous frame (estimated cadence)'}><ActionIcon variant="subtle" color="gray" aria-label="Previous frame" disabled={!ready||position<=0} onClick={()=>step(-1)}><IconPlayerSkipBack size={19}/></ActionIcon></Tooltip>
         <Tooltip label={playing?'Pause':'Play'}><ActionIcon variant="subtle" color="gray" aria-label={playing?'Pause recording':'Play recording'} disabled={duration<=0} onClick={()=>{const v=video.current;if(v){if(v.paused)void v.play().catch(()=>{});else v.pause();}}}>{playing?<IconPlayerPause size={19}/>:<IconPlayerPlay size={19}/>}</ActionIcon></Tooltip>
         <Tooltip label={interval?'Next frame':'Next frame (estimated cadence)'}><ActionIcon variant="subtle" color="gray" aria-label="Next frame" disabled={!ready||position>=duration-.001} onClick={()=>step(1)}><IconPlayerSkipForward size={19}/></ActionIcon></Tooltip>
+        <Tooltip label={muted?'Unmute':'Mute'}><ActionIcon variant="subtle" color="gray" aria-label={muted?'Unmute recording':'Mute recording'} onClick={()=>{const v=video.current;if(v){v.muted=!v.muted;setMuted(v.muted);}}}>{muted?<IconVolumeOff size={19}/>:<IconVolume size={19}/>}</ActionIcon></Tooltip>
       </Group>
     </Group>
   </div>;
