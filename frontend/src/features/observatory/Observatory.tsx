@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AppShell, Burger, Button, Group, NavLink, Radio, Stack, Text, Title } from '@mantine/core';
+import { AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
 import { IconHome, IconPhoto, IconChartBar, IconLogout, IconFeather } from '@tabler/icons-react';
-import { useLocalStorage } from '@mantine/hooks';
-import { HomePage, layoutOptions, type HomeLayout } from './HomePage';
+import { HomePage } from './HomePage';
 import { ObservationsPage } from './ObservationsPage';
 import { StatisticsPage } from './StatisticsPage';
 import { ObservationDialog } from './ObservationDialog';
@@ -17,7 +16,6 @@ export function Observatory(){
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const [tab,setTab]=useState<'Today'|'Journal'|'Explore'>('Today');
-  const [layout,setLayout]=useLocalStorage<HomeLayout>({key:'perch-home-layout',defaultValue:'split'});
   const [navOpen,setNavOpen]=useState(false);
   const [revision,setRevision]=useState(0);
   const [initialFavorites,setInitialFavorites]=useState(false);
@@ -75,13 +73,12 @@ export function Observatory(){
     <AppShell.Navbar p="md" className="perch-sidebar">
       <Group gap="xs" mb="xl"><IconFeather size={25} stroke={1.7}/><Title order={2} size="h3">Perch</Title></Group>
       <AppShell.Section grow><Stack gap={3}>{navItems.map(item=><NavLink key={item.tab} label={item.label} active={tab===item.tab} leftSection={<item.icon size={19} stroke={1.7}/>} onClick={()=>{if(item.tab!=='Journal')setInitialFavorites(false);setTab(item.tab);close();setNavOpen(false);setError('');}}/>)}</Stack>
-        <Radio.Group name="home-layout" label="Home layout" value={layout} onChange={v=>{setLayout(v as HomeLayout);setTab('Today');close();setNavOpen(false);}} mt="xl" className="perch-layout-selector"><Stack gap="sm" mt="sm">{layoutOptions.map(option=><Radio key={option.value} value={option.value} label={option.label} size="sm"/>)}</Stack></Radio.Group>
       </AppShell.Section>
       <AppShell.Section><Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={()=>void logout()}>Sign out</Button></AppShell.Section>
     </AppShell.Navbar>
     <AppShell.Main>
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
-      {tab==='Today'&&<HomePage layout={layout} onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
+      {tab==='Today'&&<HomePage layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Journal'&&<ObservationsPage initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
       <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized}/>
