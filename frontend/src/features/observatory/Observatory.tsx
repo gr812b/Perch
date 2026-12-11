@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { LivePlayer } from './LivePlayer';
+import { AppShell, Burger, Button, Group, NavLink, Radio, Stack, Text, Title } from '@mantine/core';
+import { IconHome, IconVideo, IconPhoto, IconChartBar, IconLogout, IconFeather } from '@tabler/icons-react';
+import { useLocalStorage } from '@mantine/hooks';
+import { HomePage, layoutOptions, type HomeLayout } from './HomePage';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 
 type Observation = components['schemas']['Observation'];
 type Status = components['schemas']['Status'];
 type Count = components['schemas']['Count'];
-type Coverage = components['schemas']['Coverage'];
 type Edit = components['schemas']['Edit'];
 const mutation = { 'X-Perch-Request': '1' };
 const date = (seconds: number) => new Date(seconds * 1000).toLocaleString();
@@ -28,6 +31,10 @@ export function Observatory() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<'Today' | 'Live' | 'Journal' | 'Explore'>('Today');
+  const [layout, setLayout] = useLocalStorage<HomeLayout>({ key: 'perch-home-layout', defaultValue: 'split' });
+  const [navOpen, setNavOpen] = useState(false);
+  const [homeRevision, setHomeRevision] = useState(0);
+  const unauthorized = useCallback(() => setSession('signed-out'), []);
   const [items, setItems] = useState<Observation[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [species, setSpecies] = useState('');
@@ -35,8 +42,6 @@ export function Observatory() {
   const [favorites, setFavorites] = useState(false);
   const [status, setStatus] = useState<Status>();
   const [counts, setCounts] = useState<Count[]>([]);
-  const [coverage, setCoverage] = useState<Coverage>();
-  const [coverageError, setCoverageError] = useState(false);
   const [selected, setSelected] = useState<Observation>();
   const [correction, setCorrection] = useState('');
   const [note, setNote] = useState('');
@@ -98,17 +103,6 @@ export function Observatory() {
     return () => window.clearInterval(timer);
   }, [session, tab, showPreview]);
 
-  const fetchCoverage = useCallback(async () => {
-    const end = Date.now() / 1000;
-    try {
-      const result = await api.GET('/api/coverage', { params: { query: { start: end - 3600, end } } });
-      if (!result.data) throw new Error('Coverage unavailable');
-      setCoverage(result.data); setCoverageError(false);
-    } catch { setCoverage(undefined); setCoverageError(true); }
-  }, []);
-  useEffect(() => {
-    if (session === 'signed-in' && tab === 'Today') void fetchCoverage();
-  }, [session, tab, fetchCoverage]);
 
   async function login(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('');
@@ -125,7 +119,7 @@ export function Observatory() {
       const result = await api.DELETE('/api/session', { headers: mutation });
       if (!result.data) throw new Error();
       setSession('signed-out'); setItems([]); setCounts([]); setSelected(undefined);
-      setStatus(undefined); setCoverage(undefined); setLoaded(false);
+      setStatus(undefined); setLoaded(false);
     } catch { setError('Sign-out failed. Try again.'); }
   }
 
@@ -156,7 +150,7 @@ export function Observatory() {
         params: { path: { oid: selected.id } }, body: { reset_species: false, ...changes }, headers: mutation,
       });
       if (!result.data) throw new Error();
-      select(result.data); await refresh();
+      select(result.data); setHomeRevision(x => x + 1); await refresh();
     } catch { setError('Could not save this change.'); }
     finally { setBusy(false); }
   }
@@ -169,7 +163,7 @@ export function Observatory() {
         params: { path: { oid: selected.id } }, headers: mutation,
       });
       if (!result.data) throw new Error();
-      select(result.data); await refresh();
+      select(result.data); setHomeRevision(x => x + 1); await refresh();
     } catch { setError('Could not preserve frame: recording unavailable or storage budget reached.'); }
     finally { setBusy(false); }
   }
@@ -182,7 +176,7 @@ export function Observatory() {
         params: { path: { oid: selected.id } }, headers: mutation,
       });
       if (!result.data) throw new Error();
-      select(result.data); await refresh();
+      select(result.data); setHomeRevision(x => x + 1); await refresh();
     } catch { setError('Could not keep clip: wait for the event to finish, check recording availability or storage budget.'); }
     finally { setBusy(false); }
   }
@@ -199,21 +193,33 @@ export function Observatory() {
     {error && <p role="alert" className="error">{error}</p>}
   </main>;
 
-  const currentState = typeof status?.sync?.state === 'string' ? status.sync.state : 'unknown';
-  return <main className="perch-shell">
-    <header className="perch-header"><div><span className="eyebrow">Your backyard observatory</span>
-      <h1>Perch</h1><small>{status?.site.startsWith('lab') ? 'Private research replay · not live wildlife' : status?.site}</small></div>
-      <button className="quiet" onClick={() => void logout()}>Sign out</button></header>
-    <nav aria-label="Observatory sections">{(['Today', 'Live', 'Journal', 'Explore'] as const).map(t =>
-      <button key={t} className={tab === t ? 'active' : ''} onClick={() => { setTab(t); setSelected(undefined); }}>{t}</button>)}</nav>
-    {error && <p role="alert" className="error">{error}</p>}
-    {tab === 'Today' && <section>
-      <div className="section-title"><h2>Recent activity</h2><button onClick={() => { void refresh(); void fetchCoverage(); }}>Refresh</button></div>
-      <div className="summary-grid"><article><span>Provider sync</span><strong>{status?.provider_configured ? currentState : 'Not configured'}</strong></article>
-        <article><span>Recorded in last hour</span><strong>{coverage ? Math.round(coverage.recorded_seconds / 36) + '%' : coverageError ? 'Unavailable' : '…'}</strong>
-        <small>{coverage ? coverage.gaps.length + ' gaps · rolling archive only' : 'Missing coverage is not zero birds'}</small></article></div>
-      <p className="muted">Latest imported captures, not a count of individual birds or confirmed visits.</p>
-    </section>}
+  const navItems = [
+    { tab: 'Today', label: 'Home', icon: IconHome },
+    { tab: 'Live', label: 'Live', icon: IconVideo },
+    { tab: 'Journal', label: 'Journal', icon: IconPhoto },
+    { tab: 'Explore', label: 'Statistics', icon: IconChartBar },
+  ] as const;
+  return <AppShell navbar={{width: 224, breakpoint: 'sm', collapsed: {mobile: !navOpen}}} header={{height: {base: 52, sm: 0}}} padding={{base: 'md', md: 'xl'}} className="observatory-app">
+    <AppShell.Header hiddenFrom="sm"><Group h="100%" px="md"><Burger opened={navOpen} onClick={() => setNavOpen(v => !v)} size="sm" aria-label="Toggle navigation"/><Text fw={650}>Perch</Text></Group></AppShell.Header>
+    <AppShell.Navbar p="md" className="perch-sidebar">
+      <Group gap="xs" mb="xl"><IconFeather size={25} stroke={1.7}/><Title order={2} size="h3">Perch</Title></Group>
+      <AppShell.Section grow>
+        <Stack gap={3}>
+          {navItems.map(item => <NavLink key={item.tab} label={item.label} active={tab === item.tab} leftSection={<item.icon size={19} stroke={1.7}/>} onClick={() => {setTab(item.tab); setSelected(undefined); setNavOpen(false);}}/>)}
+        </Stack>
+        <Radio.Group name="home-layout" label="Home layout" value={layout} onChange={v => {setLayout(v as HomeLayout); setTab('Today'); setSelected(undefined); setNavOpen(false);}} mt="xl" className="perch-layout-selector">
+          <Stack gap="sm" mt="sm">{layoutOptions.map(option => <Radio key={option.value} value={option.value} label={option.label} size="sm"/>)}</Stack>
+        </Radio.Group>
+      </AppShell.Section>
+      <AppShell.Section>
+        {status?.site.startsWith('lab') && <Text size="xs" c="dimmed" mb="sm">Private research replay</Text>}
+        <Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={() => void logout()}>Sign out</Button>
+      </AppShell.Section>
+    </AppShell.Navbar>
+    <AppShell.Main>
+      {error && <Text role="alert" c="red" mb="md">{error}</Text>}
+      {tab === 'Today' && <HomePage layout={layout} onOpen={select} onBrowse={favorite => {setFavorites(favorite);setSpecies('');setDay('');setTab('Journal');setSelected(undefined);}} onUnauthorized={unauthorized} revision={homeRevision} replay={!!status?.site.startsWith('lab')}/>}
+      <div className="perch-shell legacy-content">
     {tab === 'Live' && <section><h2>Live camera</h2>
       <LivePlayer />
       <button onClick={() => setShowPreview(x => !x)}>{showPreview ? 'Hide still preview' : 'Show still preview'}</button>
@@ -229,7 +235,7 @@ export function Observatory() {
         <span>{c.species ?? 'Unknown bird'}</span><strong>{c.captures}</strong></button>)}
       {!counts.length && <p>No imported evidence yet.</p>}</div>
     </section>}
-    {(tab === 'Journal' || tab === 'Today') && <section>
+    {tab === 'Journal' && <section>
       <div className="section-title"><h2>{tab === 'Journal' ? 'Observation journal' : 'Latest captures'}</h2>
         {tab === 'Journal' && <button onClick={() => void refresh()}>Refresh</button>}</div>
       {tab === 'Journal' && <div className="filters">
@@ -241,7 +247,7 @@ export function Observatory() {
           onChange={e => setFavorites(e.target.checked)} /> Favorites</label></div>}
       {!loaded && <p role="status">Loading observations…</p>}
       {loaded && !items.length && <p>No matching observations imported. Check provider sync and recording coverage.</p>}
-      <div className="journal-grid">{items.slice(0, tab === 'Today' ? 6 : undefined).map(item =>
+      <div className="journal-grid">{items.map(item =>
         <button className="observation-card" key={item.id} onClick={() => select(item)}>
           <Frame item={item} /><div><span className="eyebrow">{date(item.observed_at)}</span>
           <h3>{item.species ?? 'Unknown bird'}{item.favorite ? ' ★' : ''}</h3>
@@ -272,5 +278,7 @@ export function Observatory() {
       <button disabled={busy} onClick={() => void save({ note })}>Save note</button>
       <p className="muted">Favorites and notes persist independently of recording retention. Use Keep video clip to protect a clip from recorder expiry.</p>
     </section>}
-  </main>;
+      </div>
+    </AppShell.Main>
+  </AppShell>;
 }
