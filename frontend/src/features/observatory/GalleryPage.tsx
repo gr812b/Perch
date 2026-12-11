@@ -9,7 +9,7 @@ type Photo=components['schemas']['GalleryPhoto'];
 const mutation={'X-Perch-Request':'1'};
 const title=(p:Photo)=>p.title||p.species||'Unknown bird';
 const image=(p:Photo,thumb=false)=>'/api/gallery/'+p.id+'/image'+(thumb?'?thumbnail=true':'');
-export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:number)=>void;onUnauthorized:()=>void;allowShare?:boolean}){
+export function GalleryPage({onOpen,onUnauthorized,allowShare=true,revision=0}:{onOpen:(id:number)=>void;onUnauthorized:()=>void;allowShare?:boolean;revision?:number}){
   const [rows,setRows]=useState<Photo[]>([]);
   const [species,setSpecies]=useState('all');
   const [options,setOptions]=useState<string[]>([]);
@@ -21,8 +21,10 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
   const [view,setView]=useState<Photo>();
   const [busy,setBusy]=useState(false);
   const [expanded,setExpanded]=useState(false);
-  const [fullLoaded,setFullLoaded]=useState(false);
-  const [fullError,setFullError]=useState(false);
+  const [loadedId,setLoadedId]=useState<number>();
+  const [failedId,setFailedId]=useState<number>();
+  const fullLoaded=!!view&&loadedId===view.id;
+  const fullError=!!view&&failedId===view.id;
   const touchStart=useRef<number|null>(null);
   const photoRef=useRef<HTMLDivElement>(null);
   const token=useRef(0);
@@ -41,7 +43,7 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
     }catch{if(t===token.current)setError('Gallery could not be loaded.');return [];}
     finally{if(t===token.current)setLoading(false);}
   }
-  useEffect(()=>{setRows([]);setSelected([]);setCursor(null);void load();return()=>{token.current++;};},[species]);
+  useEffect(()=>{setRows([]);setSelected([]);setCursor(null);void load();return()=>{token.current++;};},[species,revision]);
   useEffect(()=>{
     let active=true;
     void api.GET('/api/counts').then(r=>{if(active&&r.data)setOptions(r.data.flatMap(p=>p.species?[p.species]:[]).sort());}).catch(()=>{});
@@ -90,9 +92,9 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
   const viewIndex=view?ordered.findIndex(p=>p.id===view.id):-1;
   const previous=viewIndex>0;
   const next=viewIndex>=0&&(viewIndex<ordered.length-1||cursor!=null);
-  useEffect(()=>{setFullLoaded(false);setFullError(false);setError('');},[view?.id]);
+  useEffect(()=>{setError('');},[view?.id]);
   function closeView(){
-    setView(undefined);setExpanded(false);
+    setView(undefined);setExpanded(false);setLoadedId(undefined);setFailedId(undefined);
   }
   async function navigate(direction:number){
     if(busy||viewIndex<0)return;
@@ -146,7 +148,7 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:
           onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;const end=e.changedTouches[0]?.clientX;if(start!=null&&end!=null&&Math.abs(end-start)>60)void navigate(end<start?1:-1);}}>
           <img key={view.id+':preview'} src={image(view,true)} alt="" aria-hidden="true" className={'gallery-lightbox-preview'+(fullLoaded?' is-hidden':'')}/>
           <img key={view.id} src={image(view)} alt={title(view)} className={'gallery-lightbox-image'+(fullLoaded?' is-loaded':'')}
-            onLoad={()=>setFullLoaded(true)} onError={()=>setFullError(true)}/>
+            onLoad={()=>setLoadedId(view.id)} onError={()=>setFailedId(view.id)}/>
           {!fullLoaded&&!fullError&&<Loader className="gallery-lightbox-loader" size="sm"/>}
           {fullError&&<Text className="gallery-lightbox-loader" size="xs" c="dimmed">Full-size photo unavailable</Text>}
           <ActionIcon className="gallery-lightbox-arrow previous" variant="filled" color="dark" radius="xl" size={46} aria-label="Previous photograph" disabled={!previous||busy} onClick={()=>void navigate(-1)}><IconChevronLeft size={28}/></ActionIcon>
