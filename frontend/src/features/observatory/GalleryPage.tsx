@@ -146,13 +146,15 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true,revision=0}:{
         <div ref={photoRef} className={'gallery-lightbox-stage'+(expanded?' media-expanded':'')}
           onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}}
           onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;const end=e.changedTouches[0]?.clientX;if(start!=null&&end!=null&&Math.abs(end-start)>60)void navigate(end<start?1:-1);}}>
-          <img key={view.id+':preview'} src={image(view,true)} alt="" aria-hidden="true" className={'gallery-lightbox-preview'+(fullLoaded?' is-hidden':'')}/>
-          <img key={view.id} src={image(view)} alt={title(view)} className={'gallery-lightbox-image'+(fullLoaded?' is-loaded':'')}
-            onLoad={()=>setLoadedId(view.id)} onError={()=>setFailedId(view.id)}/>
-          {!fullLoaded&&!fullError&&<Loader className="gallery-lightbox-loader" size="sm"/>}
-          {fullError&&<Text className="gallery-lightbox-loader" size="xs" c="dimmed">Full-size photo unavailable</Text>}
-          <ActionIcon className="gallery-lightbox-arrow previous" variant="filled" color="dark" radius="xl" size={46} aria-label="Previous photograph" disabled={!previous||busy} onClick={()=>void navigate(-1)}><IconChevronLeft size={28}/></ActionIcon>
-          <ActionIcon className="gallery-lightbox-arrow next" variant="filled" color="dark" radius="xl" size={46} aria-label="Next photograph" disabled={!next||busy||loading} onClick={()=>void navigate(1)}><IconChevronRight size={28}/></ActionIcon>
+          <button type="button" className="gallery-lightbox-arrow previous" aria-label="Previous photograph" disabled={!previous||busy} onClick={()=>void navigate(-1)}><IconChevronLeft size={28}/></button>
+          <div className="gallery-lightbox-media">
+            <img key={view.id+':preview'} src={image(view,true)} alt="" aria-hidden="true" className={'gallery-lightbox-preview'+(fullLoaded?' is-hidden':'')}/>
+            <img key={view.id} src={image(view)} alt={title(view)} className={'gallery-lightbox-image'+(fullLoaded?' is-loaded':'')}
+              onLoad={()=>setLoadedId(view.id)} onError={()=>setFailedId(view.id)}/>
+            {!fullLoaded&&!fullError&&<Loader className="gallery-lightbox-loader" size="sm"/>}
+            {fullError&&<Text className="gallery-lightbox-loader" size="xs" c="dimmed">Full-size photo unavailable</Text>}
+          </div>
+          <button type="button" className="gallery-lightbox-arrow next" aria-label="Next photograph" disabled={!next||busy||loading} onClick={()=>void navigate(1)}><IconChevronRight size={28}/></button>
           {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX/></ActionIcon>}
         </div>
         <footer className="gallery-lightbox-footer">
