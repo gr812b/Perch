@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ActionIcon, Alert, Button, Group, Loader, Paper, Select, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Button, Group, Loader, Paper, RangeSlider, Select, Text, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconChevronLeft, IconChevronRight, IconRefresh } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
@@ -22,7 +22,10 @@ export function timelineLanes(events: Event[], start: number, end:number) {
   }
   return [...bySpecies].sort(([a],[b])=>a.localeCompare(b)).map(([species,rows],index)=>{
     const lanes:number[] = [];
-    const entries = rows.map(event=>{
+    const entries = rows.filter(event=>{
+      const hasInterval=event.start!=null&&event.end!=null&&event.end>event.start;
+      return hasInterval?event.start!<end&&event.end!>start:event.observed_at>=start&&event.observed_at<end;
+    }).map(event=>{
       const hasInterval = event.start != null && event.end != null && event.end > event.start;
       const a = Math.max(start,Math.min(end,hasInterval?event.start!:event.observed_at));
       const b = Math.max(a,Math.min(end,hasInterval?event.end!:event.observed_at));
@@ -36,26 +39,55 @@ export function timelineLanes(events: Event[], start: number, end:number) {
       return {...entry,lane};
     });
     return {species,color:species==='Unknown bird'?'#828791':colors[index%colors.length],lanes:lanes.length,entries};
-  });
+  }).filter(row=>row.entries.length>0);
 }
 
 function Timeline({data,onOpen}: {data: Statistics;onOpen:(id:number)=>void}) {
-  const rows=useMemo(()=>timelineLanes(data.timeline,data.start,data.end),[data]);
-  const span=data.end-data.start;
-  // Tick labels follow elapsed time rather than assuming every civil day is 24 hours.
-  const ticks=Array.from({length:9},(_,i)=>({position:i/8*100,label:time(data.start+span*i/8)}));
+  const fullMinutes=Math.round((data.end-data.start)/60);
+  const [window,setWindow]=useState<[number,number]>([0,fullMinutes]);
+  const start=data.start+window[0]*60;
+  const end=Math.min(data.end,data.start+window[1]*60);
+  const span=end-start;
+  const rows=useMemo(()=>timelineLanes(data.timeline,start,end),[data.timeline,start,end]);
+  const ticks=Array.from({length:7},(_,i)=>({position:i/6*100,label:time(start+span*i/6)}));
+  const count=rows.reduce((sum,row)=>sum+row.entries.length,0);
+  const label=(minute:number)=>minute===fullMinutes?'Midnight':time(data.start+minute*60);
+  const overview=useMemo(()=>{
+    const buckets=Array(48).fill(0) as number[];
+    for(const event of data.timeline){
+      const index=Math.floor((event.observed_at-data.start)/(data.end-data.start)*48);
+      if(index>=0&&index<48)buckets[index]++;
+    }
+    return buckets;
+  },[data]);
+  const peak=Math.max(1,...overview);
   return <Paper withBorder radius="sm" p="lg" className="stats-panel">
-    <Group justify="space-between" mb="md"><Title order={2} size="h4">Species timeline</Title><Text size="xs" c="dimmed">{data.timeline.length.toLocaleString()} tracked observations</Text></Group>
-    {!rows.length?<Text c="dimmed" size="sm" py="xl">No observations on this day.</Text>:<div className="timeline-scroll">
+    <Group justify="space-between" mb="md"><Title order={2} size="h4">Species timeline</Title><Text size="xs" c="dimmed">{count.toLocaleString()} tracked observations</Text></Group>
+    <div className="timeline-zoom">
+      <Group justify="space-between" gap="xs" mb={5}>
+        <Text size="sm" fw={500}>{label(window[0])} – {label(window[1])}</Text>
+        <Button size="compact-xs" variant="subtle" color="gray" disabled={window[0]===0&&window[1]===fullMinutes} onClick={()=>setWindow([0,fullMinutes])}>Full day</Button>
+      </Group>
+      <div className="timeline-overview" aria-hidden="true">
+        {overview.map((n,i)=><span key={i} style={{height:Math.max(3,n/peak*100)+'%',opacity:(i+.5)/48*fullMinutes>=window[0]&&(i+.5)/48*fullMinutes<=window[1]?1:.25}}/>)}
+      </div>
+      <RangeSlider min={0} max={fullMinutes} minRange={5} step={1} value={window} onChange={setWindow}
+        label={label} thumbSize={15} size="sm" className="timeline-range" thumbFromLabel="Start of timeline" thumbToLabel="End of timeline"/>
+      <Group justify="space-between" mt={4}><Text size="xs" c="dimmed">Midnight</Text><Text size="xs" c="dimmed">Midnight</Text></Group>
+    </div>
+    {!rows.length?<Text c="dimmed" size="sm" py="xl">No observations in this time window.</Text>:<div className="timeline-scroll">
       <div className="timeline-inner">
         {rows.map(row=><div key={row.species} className="timeline-row">
           <Text size="sm" fw={500} className="timeline-species">{row.species}</Text>
           <div className="timeline-track" style={{height:Math.max(34,row.lanes*17+12)}}>
             {ticks.map(t=><span className="timeline-gridline" key={t.position} style={{left:t.position+'%'}}/>)}
-            {row.entries.map(({event,a,b,lane,hasInterval})=><button key={event.id} className={'timeline-event '+(hasInterval?'':'point')}
-              style={{left:(a-data.start)/span*100+'%',width:Math.max(0.4,(b-a)/span*100)+'%',top:6+lane*17,background:row.color}}
-              title={(event.title||row.species)+' · '+time(a)+(hasInterval?' – '+time(b):'')}
-              aria-label={'Open '+(event.title||row.species)+' at '+time(a)} onClick={()=>onOpen(event.id)}/>)}
+            {row.entries.map(({event,a,b,lane,hasInterval})=>{
+              const left=Math.min(99.6,(a-start)/span*100);
+              return <button key={event.id} className={'timeline-event '+(hasInterval?'':'point')}
+                style={{left:left+'%',width:Math.min(100-left,Math.max(0.4,(b-a)/span*100))+'%',top:6+lane*17,background:row.color}}
+                title={(event.title||row.species)+' · '+time(a)+(hasInterval?' – '+time(b):'')}
+                aria-label={'Open '+(event.title||row.species)+' at '+time(a)} onClick={()=>onOpen(event.id)}/>;
+            })}
           </div>
         </div>)}
         <div className="timeline-row"><span/><div className="timeline-axis">{ticks.map(t=><span key={t.position} style={{left:t.position+'%'}}>{t.label}</span>)}</div></div>
@@ -122,7 +154,7 @@ export function StatisticsPage({onOpen,onUnauthorized,revision}: {onOpen:(id:num
     </Group></Group>
     {error?<Alert color="red">Statistics unavailable. <Button variant="subtle" size="compact-sm" onClick={()=>setRefresh(x=>x+1)}>Retry</Button></Alert>
       :!data?<Group justify="center" p="xl"><Loader/></Group>:<div className="statistics-grid">
-        <Timeline data={data} onOpen={onOpen}/>
+        <Timeline key={data.start} data={data} onOpen={onOpen}/>
         <Group justify="space-between"><Text fw={500} size="sm" c="dimmed">Activity history</Text><Select size="sm" aria-label="Activity period" value={days} onChange={v=>setDays(v??'7')} data={[{value:'7',label:'7 days'},{value:'14',label:'14 days'},{value:'30',label:'30 days'}]}/></Group>
         <Heatmap data={data} onDay={setDay}/><Profile data={data}/>
       </div>}
