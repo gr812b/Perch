@@ -9,7 +9,7 @@ type Photo=components['schemas']['GalleryPhoto'];
 const mutation={'X-Perch-Request':'1'};
 const title=(p:Photo)=>p.title||p.species||'Unknown bird';
 const image=(p:Photo,thumb=false)=>'/api/gallery/'+p.id+'/image'+(thumb?'?thumbnail=true':'');
-export function GalleryPage({onOpen,onUnauthorized}:{onOpen:(id:number)=>void;onUnauthorized:()=>void}){
+export function GalleryPage({onOpen,onUnauthorized,allowShare=true}:{onOpen:(id:number)=>void;onUnauthorized:()=>void;allowShare?:boolean}){
   const [rows,setRows]=useState<Photo[]>([]);
   const [species,setSpecies]=useState('all');
   const [options,setOptions]=useState<string[]>([]);
@@ -58,9 +58,9 @@ export function GalleryPage({onOpen,onUnauthorized}:{onOpen:(id:number)=>void;on
     catch{setError('Could not export photograph.');}finally{setBusy(false);}
   }
   async function exportSelection(share:boolean){
-    if(!selected.length||busy)return;setBusy(true);setError('');
+    if(!selected.length||busy||(share&&!allowShare))return;setBusy(true);setError('');
     try{
-      if(share&&navigator.share&&navigator.canShare){
+      if(share&&navigator.share&&navigator.canShare&&rows.filter(p=>selected.includes(p.id)).reduce((n,p)=>n+p.bytes,0)<=64*1024*1024){
         const files=await Promise.all(rows.filter(p=>selected.includes(p.id)).map(async p=>{
           const blob=await readMedia(image(p));return new File([blob],'Perch-'+p.id+(blob.type==='image/png'?'.png':'.jpg'),{type:blob.type});
         }));
@@ -82,7 +82,7 @@ export function GalleryPage({onOpen,onUnauthorized}:{onOpen:(id:number)=>void;on
   return <div className="gallery-page">
     <Group justify="space-between" mb="lg"><Title order={1} size="h2">Gallery</Title><Group gap="xs"><Select size="sm" aria-label="Gallery species" value={species} onChange={v=>setSpecies(v??'all')} data={[{value:'all',label:'All species'},...options.map(value=>({value,label:value}))]}/><Button variant="default" onClick={()=>{setSelecting(v=>!v);setSelected([]);}}>{selecting?'Done':'Select'}</Button></Group></Group>
     {error&&<Alert color="red" mb="md">{error}</Alert>}
-    {selecting&&<Group mb="lg" justify="space-between"><Text size="sm" c="dimmed">{selected.length} selected (up to 20)</Text><Group gap="xs"><Button size="xs" variant="default" disabled={!selected.length||busy} leftSection={<IconDownload size={16}/>} onClick={()=>void exportSelection(false)}>Download</Button><Button size="xs" variant="default" disabled={!selected.length||busy} leftSection={<IconShare2 size={16}/>} onClick={()=>void exportSelection(true)}>Share</Button></Group></Group>}
+    {selecting&&<Group mb="lg" justify="space-between"><Text size="sm" c="dimmed">{selected.length} selected (up to 20)</Text><Group gap="xs"><Button size="xs" variant="default" disabled={!selected.length||busy} leftSection={<IconDownload size={16}/>} onClick={()=>void exportSelection(false)}>Download</Button><Button size="xs" variant="default" disabled={!selected.length||busy||!allowShare} leftSection={<IconShare2 size={16}/>} onClick={()=>void exportSelection(true)}>Share</Button></Group></Group>}
     {Array.from(groups,([month,photos])=><section key={month} className="gallery-month"><Title order={2} size="h5" mb="sm">{month}</Title><div className="gallery-grid">
       {photos.map(p=><div key={p.id} className={'gallery-tile'+(selected.includes(p.id)?' selected':'')}>
         <button className="gallery-photo-button" onClick={()=>selecting?toggle(p.id):setView(p)} aria-label={(selecting?'Select ':'Open ')+title(p)+' '+p.id}>
@@ -97,7 +97,7 @@ export function GalleryPage({onOpen,onUnauthorized}:{onOpen:(id:number)=>void;on
     {cursor!=null&&<Group justify="center"><Button loading={loading} variant="default" onClick={()=>void load(cursor)}>Load more</Button></Group>}
     <Modal opened={!!view} onClose={()=>{setView(undefined);setExpanded(false);}} title={view?title(view):'Photograph'} size="min(1000px,96vw)" centered radius="md">
       {view&&<Stack gap="sm">{error&&<Alert color="red">{error}</Alert>}<div ref={photoRef} className={'gallery-viewer'+(expanded?' media-expanded':'')}>{expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX/></ActionIcon>}<img src={image(view)} alt={title(view)}/></div>
-        <Group justify="space-between"><Text size="xs" c="dimmed">{new Date(view.observed_at*1000).toLocaleString()}</Text><MediaToolbar hearted onHeart={()=>void remove(view)} onDownload={()=>void exportOne(view,false)} onShare={()=>void exportOne(view,true)} onFullscreen={()=>void expandMedia(photoRef.current).then(ok=>{if(!ok)setExpanded(v=>!v);})} busy={busy}/></Group>
+        <Group justify="space-between"><Text size="xs" c="dimmed">{new Date(view.observed_at*1000).toLocaleString()}</Text><MediaToolbar hearted onHeart={()=>void remove(view)} onDownload={()=>void exportOne(view,false)} onShare={()=>void exportOne(view,true)} onFullscreen={()=>void expandMedia(photoRef.current).then(ok=>{if(!ok)setExpanded(v=>!v);})} busy={busy} allowShare={allowShare}/></Group>
         <Button variant="default" onClick={()=>{const id=view.observation_id;setView(undefined);setExpanded(false);onOpen(id);}}>Open observation</Button></Stack>}
     </Modal>
   </div>;
