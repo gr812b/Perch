@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { afterEach, expect, test, vi } from 'vitest';
 import { api } from '../../api/client';
@@ -78,9 +78,9 @@ test('gallery opens an independent saved photograph and links to its observation
   expect(screen.getByRole('button',{name:'Share'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'Fullscreen'})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Next photograph'}));
-  expect(await screen.findByRole('img',{name:'Evening jay'})).toBeTruthy();
+  expect(await within(screen.getByRole('dialog')).findByRole('img',{name:'Evening jay'})).toBeTruthy();
   fireEvent.keyDown(window,{key:'ArrowLeft'});
-  expect(await screen.findByRole('img',{name:'Morning jay'})).toBeTruthy();
+  expect(await within(screen.getByRole('dialog')).findByRole('img',{name:'Morning jay'})).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Open observation'}));
   expect(open).toHaveBeenCalledWith(7);
 });
