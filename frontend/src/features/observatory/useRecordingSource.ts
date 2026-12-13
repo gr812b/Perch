@@ -8,7 +8,7 @@ import type { RefObject } from 'react';
  */
 export function useRecordingSource(
   video: RefObject<HTMLVideoElement | null>, base: string, enabled: boolean,
-  preserved: boolean, attempt: number, onError: () => void, onUnauthorized: () => void,
+  preserved: boolean, attempt: number, onError: () => void, onUnauthorized: () => void, quality: 'original'|'hd'|'sd' = 'original',
 ) {
   const callbacks=useRef({onError,onUnauthorized});
   callbacks.current={onError,onUnauthorized};
@@ -18,7 +18,9 @@ export function useRecordingSource(
     let cancelled=false;
     let dispose=()=>{};
     const fail=()=>{if(!cancelled)callbacks.current.onError();};
-    if(preserved){
+    if(quality!=='original'){
+      element.src=base+'/rendition?quality='+quality+'&preserved='+preserved;
+    }else if(preserved){
       element.src=base+'/clip';
     }else{
       const url=base+'/vod/index.m3u8';
@@ -47,5 +49,5 @@ export function useRecordingSource(
       // Release media buffers and cancel outstanding requests on close/retry.
       element.load();
     };
-  },[video,base,enabled,preserved,attempt]);
+  },[video,base,enabled,preserved,attempt,quality]);
 }
