@@ -1,1 +1,1 @@
-Publish independent BirdNET-Go Sounds journal and research Compose cleanup (PR #12, 41b34a2437ee69f6a03e4647eec64bee3ac07cf4). Full validation including actual browser FLAC playback, seeking and offline preservation passed: 49050482807.
+Publish live player recovery and bounded go2rtc HLS startup retries (PR #13, d94c6484d45041df0e4133a1cd67c7d5a9b61da3). Full validation required before publication; actual lab browser playback remains to be verified.
