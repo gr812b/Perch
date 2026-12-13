@@ -2,66 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import type { RefObject, PointerEvent } from 'react';
 import { ActionIcon, Group, Text, Tooltip } from '@mantine/core';
 import { IconHeart, IconPlayerPlay, IconPlayerPause, IconPlayerSkipBack, IconPlayerSkipForward, IconVolume, IconVolumeOff } from '@tabler/icons-react';
-import { useRecordingSource } from './useRecordingSource';
+import { api } from '../../api/client';
 
 type SavedFrame={id:number;offset:number};
-type Preview={at:number;url:string};
+type Preview={url:string};
 const THUMBS=8;
 const cache=new Map<string,{previews:Preview[];interval:number}>();
 const format=(t:number)=>Math.floor(Math.max(0,t)/60)+':'+String(Math.floor(Math.max(0,t)%60)).padStart(2,'0')+'.'+String(Math.floor(Math.max(0,t)%1*100)).padStart(2,'0');
-
-function seek(video:HTMLVideoElement,at:number,signal:AbortSignal):Promise<void>{
-  if(signal.aborted)return Promise.reject(Error('Cancelled'));
-  if(Math.abs(video.currentTime-at)<.005&&!video.seeking&&video.readyState>=2)return Promise.resolve();
-  return new Promise((resolve,reject)=>{
-    const cleanup=()=>{clearTimeout(timer);video.removeEventListener('seeked',done);video.removeEventListener('error',failed);signal.removeEventListener('abort',failed);};
-    const done=()=>{cleanup();resolve();};
-    const failed=()=>{cleanup();reject(Error('Frame unavailable'));};
-    const timer=window.setTimeout(failed,12000);
-    video.addEventListener('seeked',done,{once:true});video.addEventListener('error',failed,{once:true});
-    signal.addEventListener('abort',failed,{once:true});
-    try{video.currentTime=at;}catch{failed();}
-  });
-}
-
-function sampleCadence(video:HTMLVideoElement,signal:AbortSignal):Promise<number>{
-  if(!video.requestVideoFrameCallback)return Promise.resolve(0);
-  return new Promise(resolve=>{
-    let callback=0,last=0,lastCount=0,intervals:number[]=[];
-    let finished=false;
-    const finish=()=>{
-      if(finished)return;finished=true;clearTimeout(timer);signal.removeEventListener('abort',finish);
-      video.cancelVideoFrameCallback(callback);video.pause();
-      intervals.sort((a,b)=>a-b);resolve(intervals.length>=3?intervals[Math.floor(intervals.length/2)]:0);
-    };
-    const timer=window.setTimeout(finish,1600);
-    const frame:VideoFrameRequestCallback=(_,m)=>{
-      if(lastCount&&m.presentedFrames>lastCount){
-        const dt=(m.mediaTime-last)/(m.presentedFrames-lastCount);
-        if(dt>.005&&dt<.5)intervals.push(dt);
-      }
-      last=m.mediaTime;lastCount=m.presentedFrames;
-      if(intervals.length>=8)finish();else callback=video.requestVideoFrameCallback(frame);
-    };
-    signal.addEventListener('abort',finish,{once:true});
-    callback=video.requestVideoFrameCallback(frame);
-    void video.play().catch(finish);
-  });
-}
 
 export function FrameTimeline({video,base,preserved,duration,position,ready,saved,cover,onSeek,onCadence,onUnauthorized}:{
   video:RefObject<HTMLVideoElement|null>;base:string;preserved:boolean;duration:number;position:number;ready:boolean;
   saved:SavedFrame[];cover?:number;onSeek:(seconds:number)=>void;onCadence:(seconds:number)=>void;onUnauthorized:()=>void;
 }){
-  const key=base+':'+preserved+':'+duration;
-  const [sampling,setSampling]=useState(false);
+  const key=base+':'+preserved;
   const [previews,setPreviews]=useState<Preview[]>(()=>cache.get(key)?.previews??[]);
   const [interval,setIntervalValue]=useState(()=>cache.get(key)?.interval||0);
   const [playing,setPlaying]=useState(false);
   const [muted,setMuted]=useState(false);
   const lastDragSeek=useRef(0);
-  const [samplerReady,setSamplerReady]=useState(false);
-  const sampler=useRef<HTMLVideoElement>(null);
   const callbacks=useRef({onCadence,onUnauthorized,onSeek});
   callbacks.current={onCadence,onUnauthorized,onSeek};
   const cadence=interval||1/30;
@@ -78,46 +36,24 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
     const found=cache.get(key);
     setPreviews(found?.previews??[]);setIntervalValue(found?.interval??0);
     callbacks.current.onCadence(found?.interval??0);
-    setSamplerReady(false);setSampling(false);
-    if(found||duration<=0)return;
-    // Do not compete with initial visible playback; sampling is optional.
-    const timer=window.setTimeout(()=>setSampling(true),2500);
-    return()=>clearTimeout(timer);
-  },[key,duration]);
-  useRecordingSource(sampler,base,sampling,preserved,0,()=>setSampling(false),()=>callbacks.current.onUnauthorized());
-  useEffect(()=>{
-    if(!sampling||!samplerReady)return;
-    const v=sampler.current;if(!v)return;
+    if(found)return;
     const controller=new AbortController();
-    void (async()=>{
-      const result:Preview[]=[];
-      let measured=0;
+    let timer:number|undefined;
+    async function load(attempt=0){
       try{
-        measured=await sampleCadence(v,controller.signal);
+        const result=await api.GET('/api/journal/{oid}/filmstrip',{params:{path:{oid:Number(base.split('/').pop())},query:{preserved}},signal:controller.signal});
         if(controller.signal.aborted)return;
-        setIntervalValue(measured);callbacks.current.onCadence(measured);
-        const count=THUMBS;
-        for(let i=0;i<count;i++){
-          const at=Math.min(Math.max(0,duration-.08),duration*(i+.5)/count);
-          await seek(v,at,controller.signal);
-          if(controller.signal.aborted)return;
-          const c=document.createElement('canvas');
-          const scale=Math.min(1,192/Math.max(v.videoWidth,v.videoHeight));
-          c.width=Math.max(1,Math.round(v.videoWidth*scale));c.height=Math.max(1,Math.round(v.videoHeight*scale));
-          const ctx=c.getContext('2d');if(!ctx)break;
-          ctx.drawImage(v,0,0,c.width,c.height);
-          result.push({at,url:c.toDataURL('image/jpeg',.65)});
-          setPreviews([...result]);
-        }
-        if(result.length===count){
-          cache.set(key,{previews:result,interval:measured});
-          while(cache.size>12)cache.delete(cache.keys().next().value!);
-        }
-      }catch{/* a missing thumbnail does not affect playback */}
-      finally{if(!controller.signal.aborted)setSampling(false);}
-    })();
-    return()=>controller.abort();
-  },[sampling,samplerReady,key,duration]);
+        if(result.response.status===401){callbacks.current.onUnauthorized();return;}
+        if(result.response.status===503&&attempt<6){timer=window.setTimeout(()=>void load(attempt+1),2000);return;}
+        if(!result.data)return;
+        const entry={previews:result.data.previews.map(url=>({url})),interval:result.data.cadence};
+        cache.set(key,entry);while(cache.size>12)cache.delete(cache.keys().next().value!);
+        setPreviews(entry.previews);setIntervalValue(entry.interval);callbacks.current.onCadence(entry.interval);
+      }catch{/* thumbnails are optional */}
+    }
+    void load();
+    return()=>{controller.abort();if(timer!==undefined)clearTimeout(timer);};
+  },[key,base,preserved]);
   function step(direction:number){
     const v=video.current;if(!v||v.seeking||v.readyState<2)return;
     v.pause();
@@ -141,7 +77,6 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
   }
   const fraction=(t:number)=>Math.max(0,Math.min(100,t/Math.max(duration,.001)*100));
   return <div className="frame-timeline">
-    {sampling&&<video ref={sampler} className="filmstrip-sampler" muted playsInline preload="auto" aria-hidden="true" tabIndex={-1} onLoadedData={()=>setSamplerReady(true)}/>}
     <div className="frame-markers">
       {saved.map(p=><button key={p.id} className="frame-marker" style={{left:fraction(p.offset)+'%'}} aria-label={'Go to saved photo at '+format(p.offset)} title={'Saved photo · '+format(p.offset)} onClick={()=>callbacks.current.onSeek(p.offset)}><IconHeart size={13} fill="currentColor"/></button>)}
       {cover!=null&&<span className="frame-cover-marker" style={{left:fraction(cover)+'%'}} title="Cover photograph"/>}
