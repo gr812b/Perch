@@ -7,6 +7,8 @@ type Connection = 'connecting' | 'live' | 'reconnecting';
 export function LivePlayer() {
   const ref = useRef<HTMLVideoElement>(null);
   const failures = useRef(0);
+  const previewStarted = useRef(performance.now());
+  const [previewReady, setPreviewReady] = useState(false);
   const [connection, setConnection] = useState<Connection>('connecting');
   const [attempt, retry] = useState(0);
   const [fallback, setFallback] = useState(false);
@@ -29,7 +31,9 @@ export function LivePlayer() {
     let lastTime = 0;
     let lastProgress = Date.now();
     setConnection(failures.current ? 'reconnecting' : 'connecting');
-    console.debug('Perch live connecting:', mode);
+    const startedAt = performance.now();
+    const timing = (stage: string) => console.info('Perch live ' + mode + ' ' + stage + ':', Math.round(performance.now() - startedAt), 'ms');
+    timing('connecting');
 
     const startup = window.setTimeout(() => fail('startup timeout'), 30000);
     const heartbeat = window.setInterval(() => {
@@ -59,6 +63,8 @@ export function LivePlayer() {
       failed = true;
       console.warn('Perch live ' + mode + ' failed:', reason);
       stop();
+      previewStarted.current = performance.now();
+      setPreviewReady(false);
       failures.current++;
       setConnection('reconnecting');
       // A failed HLS session is disposable. Alternate transports when possible,
@@ -77,7 +83,7 @@ export function LivePlayer() {
       clearTimeout(startup);
       failures.current = 0;
       setConnection('live');
-      console.debug('Perch live playing:', mode);
+      timing('playing');
     };
     video.onerror = () => fail('video error ' + (video.error?.code ?? 'unknown'));
 
@@ -108,6 +114,7 @@ export function LivePlayer() {
       let queue: ArrayBuffer[] = [];
       let bytes = 0;
       let firstBuffered = true;
+      let firstPacket = true;
       release = () => {
         ws?.close();
         queue = [];
@@ -121,12 +128,13 @@ export function LivePlayer() {
             const start = buffer.buffered.start(0);
             if (firstBuffered) {
               firstBuffered = false;
+              timing('first buffered video');
               if (video.currentTime < start || video.currentTime >= end) video.currentTime = start;
               void video.play().catch(() => {});
             } else if (!video.paused && !video.seeking) {
               const lag = end - video.currentTime;
-              if (lag > 4) video.currentTime = Math.max(start, end - 1);
-              video.playbackRate = lag > 1.8 ? 1.05 : 1;
+              if (lag > 2.5 && !queue.length) video.currentTime = Math.max(start, end - 0.5);
+              video.playbackRate = lag > 1.5 ? 1.1 : 1;
             }
             if (end - start > 60) { buffer.remove(start, end - 30); return; }
           }
@@ -140,6 +148,7 @@ export function LivePlayer() {
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(url);
         ws.binaryType = 'arraybuffer';
+        ws.onopen = () => timing('websocket open');
         ws.onmessage = event => {
           if (disposed || failed) return;
           try {
@@ -148,11 +157,13 @@ export function LivePlayer() {
               if (buffer || message.type !== 'mse' || !Media.isTypeSupported(message.value)) {
                 fail('unsupported MSE negotiation'); return;
               }
+              timing('codec negotiated');
               buffer = media.addSourceBuffer(message.value);
               buffer.mode = 'segments';
               buffer.addEventListener('updateend', drain);
               buffer.addEventListener('error', () => fail('SourceBuffer error'));
             } else if (event.data instanceof ArrayBuffer && buffer) {
+              if (firstPacket) { firstPacket = false; timing('first media bytes'); }
               queue.push(event.data); bytes += event.data.byteLength;
               if (bytes > 24 * 1024 * 1024) { fail('buffer limit'); return; }
               drain();
@@ -182,6 +193,14 @@ export function LivePlayer() {
         {connection === 'reconnecting' && <Button size="compact-xs" variant="subtle" onClick={() => {failures.current = 0;setFallback(false);retry(x => x + 1);}}>Retry now</Button>}
       </Group>
     </Group>
-    <video className="live-frame" ref={ref} controls autoPlay muted playsInline poster="/api/preview" aria-label="Live camera video" />
+    <div className="live-stage">
+      <video className="live-frame" ref={ref} controls autoPlay muted playsInline aria-label="Live camera video" />
+      {connection !== 'live' && <div className="live-preview" aria-hidden="true">
+        <img src="/api/preview" alt="" className={previewReady ? 'is-ready' : ''}
+          onLoad={() => { setPreviewReady(true); console.info('Perch camera preview:', Math.round(performance.now() - previewStarted.current), 'ms'); }}
+          onError={() => setPreviewReady(false)}/>
+        {previewReady && <span>Camera snapshot</span>}
+      </div>}
+    </div>
   </div>;
 }
