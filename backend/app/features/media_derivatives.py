@@ -49,14 +49,19 @@ class Derivatives:
         try:
             data = json.loads(raw)
             duration = float(data["format"]["duration"])
-            stream = data["streams"][0]
-            avg = float(Fraction(stream["avg_frame_rate"]))
-            nominal = float(Fraction(stream["r_frame_rate"]))
-            cadence = 1 / avg if 1 <= avg <= 120 and abs(avg - nominal) < .01 else 0
-        except (KeyError, IndexError, ValueError, ZeroDivisionError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError) as exc:
             raise HTTPException(422, "Recording metadata unavailable") from exc
         if not math.isfinite(duration) or not 0 < duration <= 120:
             raise HTTPException(422, "Derivative requires a recording of at most two minutes")
+        cadence = 0.0
+        try:
+            stream = data["streams"][0]
+            avg = float(Fraction(stream["avg_frame_rate"]))
+            nominal = float(Fraction(stream["r_frame_rate"]))
+            if 1 <= avg <= 120 and abs(avg - nominal) < .01:
+                cadence = 1 / avg
+        except (KeyError, IndexError, ValueError, ZeroDivisionError, TypeError):
+            pass
         return duration, cadence
 
     def read(self, path):
