@@ -3,6 +3,17 @@ import { Button, Group, Text, Title } from '@mantine/core';
 
 type Connection = 'connecting' | 'live' | 'reconnecting';
 
+const LIVE_CODECS = ['avc1.640033', 'avc1.64002A', 'avc1.640029', 'avc1.42001f'];
+
+export function selectLiveMediaSource(standard?: typeof MediaSource, managed?: typeof MediaSource) {
+  for (const [Media, isManaged] of [[managed, true], [standard, false]] as const) {
+    if (Media && LIVE_CODECS.some(codec => Media.isTypeSupported('video/mp4; codecs="' + codec + '"'))) {
+      return {Media, isManaged};
+    }
+  }
+  return undefined;
+}
+
 /** Receive-only fMP4 player. Never sends source URLs or recorder commands. */
 export function LivePlayer() {
   const ref = useRef<HTMLVideoElement>(null);
@@ -12,17 +23,18 @@ export function LivePlayer() {
   const [connection, setConnection] = useState<Connection>('connecting');
   const [attempt, retry] = useState(0);
   const [fallback, setFallback] = useState(false);
+  const [needsPlay, setNeedsPlay] = useState(false);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     const video: HTMLVideoElement = element;
-    const Media = window.MediaSource;
+    const selected = selectLiveMediaSource(window.MediaSource,
+      (window as Window & {ManagedMediaSource?: typeof MediaSource}).ManagedMediaSource);
     const nativeHls = !!video.canPlayType('application/vnd.apple.mpegurl');
-    const mseSupported = !!Media && ['avc1.640033', 'avc1.64002A', 'avc1.640029', 'avc1.42001f'].some(
-      codec => Media.isTypeSupported('video/mp4; codecs="' + codec + '"'));
+    const mseSupported = !!selected;
     // Prefer WebSocket MSE whenever supported, even if native HLS is also advertised.
     const useHls = !mseSupported || fallback;
-    const mode = useHls ? 'HLS' : 'MSE';
+    const mode = useHls ? 'HLS' : selected?.isManaged ? 'Managed MSE' : 'MSE';
     let disposed = false;
     let failed = false;
     let started = false;
@@ -31,11 +43,32 @@ export function LivePlayer() {
     let lastTime = 0;
     let lastProgress = Date.now();
     setConnection(failures.current ? 'reconnecting' : 'connecting');
+    setNeedsPlay(false);
+    // Safari requires remote playback to be disabled for ManagedMediaSource
+    // when there is no alternate AirPlay source. Leave HLS/ordinary MSE alone.
+    video.disableRemotePlayback = !useHls && !!selected?.isManaged;
+    video.muted = true;
+    video.playsInline = true;
     const startedAt = performance.now();
     const timing = (stage: string) => console.info('Perch live ' + mode + ' ' + stage + ':', Math.round(performance.now() - startedAt), 'ms');
     timing('connecting');
 
-    const startup = window.setTimeout(() => fail('startup timeout'), 30000);
+    let startup = window.setTimeout(() => fail('startup timeout'), 30000);
+    function requestPlay() {
+      void video.play().catch(error => {
+        if (disposed || failed || started) return;
+        if (error?.name === 'NotAllowedError') {
+          clearTimeout(startup);
+          setNeedsPlay(true);
+        }
+      });
+    }
+    function resumedByGesture() {
+      if (disposed || failed || started) return;
+      clearTimeout(startup);
+      startup = window.setTimeout(() => fail('startup timeout'), 30000);
+      setNeedsPlay(false);
+    }
     const heartbeat = window.setInterval(() => {
       if (!started || video.paused || document.hidden) {
         lastProgress = Date.now();
@@ -52,10 +85,13 @@ export function LivePlayer() {
       clearInterval(heartbeat);
       video.onplaying = null;
       video.onerror = null;
+      video.removeEventListener('play', resumedByGesture);
       release();
       video.pause();
       video.playbackRate = 1;
+      video.srcObject = null;
       video.removeAttribute('src');
+      video.disableRemotePlayback = false;
       video.load();
     }
     function fail(reason: string) {
@@ -78,6 +114,7 @@ export function LivePlayer() {
     video.onplaying = () => {
       if (disposed || failed) return;
       started = true;
+      setNeedsPlay(false);
       lastTime = video.currentTime;
       lastProgress = Date.now();
       clearTimeout(startup);
@@ -86,12 +123,13 @@ export function LivePlayer() {
       timing('playing');
     };
     video.onerror = () => fail('video error ' + (video.error?.code ?? 'unknown'));
+    video.addEventListener('play', resumedByGesture);
 
     if (useHls) {
       const url = '/api/live-hls/stream.m3u8';
       if (nativeHls) {
         video.src = url;
-        void video.play().catch(() => {});
+        requestPlay();
       } else {
         void import('hls.js').then(({default: Hls}) => {
           if (disposed || failed) return;
@@ -101,14 +139,15 @@ export function LivePlayer() {
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal) fail(data.type + ': ' + data.details);
           });
-          hls.on(Hls.Events.MANIFEST_PARSED, () => { void video.play().catch(() => {}); });
+          hls.on(Hls.Events.MANIFEST_PARSED, () => { requestPlay(); });
           hls.attachMedia(video);
           hls.loadSource(url);
         }).catch(() => fail('HLS initialization'));
       }
-    } else {
+    } else if (selected) {
+      const {Media, isManaged} = selected;
       const media = new Media();
-      const object = URL.createObjectURL(media);
+      const object = isManaged ? undefined : URL.createObjectURL(media);
       let ws: WebSocket | undefined;
       let buffer: SourceBuffer | undefined;
       let queue: ArrayBuffer[] = [];
@@ -118,7 +157,7 @@ export function LivePlayer() {
       release = () => {
         ws?.close();
         queue = [];
-        URL.revokeObjectURL(object);
+        if (object) URL.revokeObjectURL(object);
       };
       function drain() {
         if (!buffer || buffer.updating || failed || disposed) return;
@@ -130,7 +169,7 @@ export function LivePlayer() {
               firstBuffered = false;
               timing('first buffered video');
               if (video.currentTime < start || video.currentTime >= end) video.currentTime = start;
-              void video.play().catch(() => {});
+              requestPlay();
             } else if (!video.paused && !video.seeking) {
               const lag = end - video.currentTime;
               if (lag > 2.5 && !queue.length) video.currentTime = Math.max(start, end - 0.5);
@@ -160,6 +199,7 @@ export function LivePlayer() {
               timing('codec negotiated');
               buffer = media.addSourceBuffer(message.value);
               buffer.mode = 'segments';
+              if (isManaged) media.duration = Infinity;
               buffer.addEventListener('updateend', drain);
               buffer.addEventListener('error', () => fail('SourceBuffer error'));
             } else if (event.data instanceof ArrayBuffer && buffer) {
@@ -173,8 +213,11 @@ export function LivePlayer() {
         ws.onerror = () => fail('WebSocket error');
         ws.onclose = event => fail('WebSocket closed (' + event.code + ')');
       }, {once: true});
-      video.src = object;
-      void video.play().catch(() => {});
+      try {
+        if (isManaged) video.srcObject = media;
+        else if (object) video.src = object;
+        requestPlay();
+      } catch { fail('media attachment'); }
     }
     return () => {
       disposed = true;
@@ -188,8 +231,9 @@ export function LivePlayer() {
       <Group gap="xs">
         <Text size="xs" c={connection === 'live' ? 'red.4' : 'dimmed'} role="status" className="camera-status">
           <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
-          {connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
+          {connection === 'live' ? 'Live' : needsPlay ? 'Tap to play' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
         </Text>
+        {needsPlay && <Button size="compact-xs" variant="light" onClick={() => {void ref.current?.play().catch(() => {});}}>Play video</Button>}
         {connection === 'reconnecting' && <Button size="compact-xs" variant="subtle" onClick={() => {failures.current = 0;setFallback(false);retry(x => x + 1);}}>Retry now</Button>}
       </Group>
     </Group>

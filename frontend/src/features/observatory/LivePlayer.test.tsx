@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { afterEach, expect, test, vi } from 'vitest';
-import { LivePlayer } from './LivePlayer';
+import { LivePlayer, selectLiveMediaSource } from './LivePlayer';
 
 afterEach(() => {
   cleanup();
@@ -33,4 +33,53 @@ test('native HLS recovers from a failed session without declaring the camera off
   expect(screen.getByRole('status').textContent).toContain('Live');
   expect(screen.queryByText('Retry now')).toBeNull();
   expect(container.querySelector('.live-preview')).toBeNull();
+});
+
+
+test('iPhone uses managed MSE and Android/desktop retain standard MSE', () => {
+  const supported = class { static isTypeSupported() { return true; } } as unknown as typeof MediaSource;
+  const unsupported = class { static isTypeSupported() { return false; } } as unknown as typeof MediaSource;
+  const managed = class { static isTypeSupported() { return true; } } as unknown as typeof MediaSource;
+  expect(selectLiveMediaSource(undefined, managed)).toEqual({Media: managed, isManaged: true});
+  expect(selectLiveMediaSource(supported, undefined)).toEqual({Media: supported, isManaged: false});
+  expect(selectLiveMediaSource(supported, unsupported)).toEqual({Media: supported, isManaged: false});
+  expect(selectLiveMediaSource(undefined, undefined)).toBeUndefined();
+});
+
+test('managed MSE attaches to srcObject with remote playback disabled and cleans up', () => {
+  const managed = class extends EventTarget {
+    static isTypeSupported() { return true; }
+  };
+  vi.stubGlobal('ManagedMediaSource', managed);
+  vi.stubGlobal('MediaSource', undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  const {unmount} = render(<MantineProvider><LivePlayer/></MantineProvider>);
+  const video = screen.getByLabelText('Live camera video') as HTMLVideoElement;
+  expect(video.srcObject).toBeInstanceOf(managed);
+  expect(video.disableRemotePlayback).toBe(true);
+  expect(video.playsInline).toBe(true);
+  unmount();
+  expect(video.srcObject).toBeNull();
+  expect(video.disableRemotePlayback).toBe(false);
+});
+
+
+test('blocked autoplay offers an explicit play action instead of reconnecting forever', async () => {
+  vi.stubGlobal('MediaSource', undefined);
+  vi.stubGlobal('ManagedMediaSource', undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
+    .mockRejectedValueOnce(new DOMException('Autoplay blocked', 'NotAllowedError'))
+    .mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  render(<MantineProvider><LivePlayer/></MantineProvider>);
+  const button = await screen.findByRole('button', {name: 'Play video'});
+  fireEvent.click(button);
+  expect(play).toHaveBeenCalledTimes(2);
+  fireEvent.playing(screen.getByLabelText('Live camera video'));
+  expect(screen.queryByRole('button', {name: 'Play video'})).toBeNull();
 });
