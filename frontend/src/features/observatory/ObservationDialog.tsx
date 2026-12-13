@@ -210,18 +210,18 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
         :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
       {hasClip&&<video className="dialog-video" ref={video} playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
-        onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
+        onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){if(Number.isFinite(v.duration))v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
         onPause={mediaReady}
         onSeeking={()=>{setReady(false);setBuffering(true);}}
         onSeeked={mediaReady}
         onWaiting={()=>setBuffering(true)}
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
         onError={()=>{setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);}}/>}
-      {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':'Loading recording…'}</Text></div>}
+      {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':quality==='original'?'Loading recording…':'Preparing '+quality.toUpperCase()+' recording…'}</Text></div>}
     </div>
     {hasClip&&item.end!=null&&<Group justify="space-between" align="center"><Select size="xs" w={175} aria-label="Recording quality" value={quality} allowDeselect={false} onChange={changeQuality} data={[{value:'original',label:originalHeight?'Original ('+originalHeight+'p)':'Original'},...(originalHeight>720?[{value:'hd',label:'HD (720p)'}]:[]),...(originalHeight>480?[{value:'sd',label:'SD (480p)'}]:[])]}/>{quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}</Group>}
     {useClip&&<FrameTimeline video={video} base={base} preserved={playbackPreserved} duration={duration} position={playhead} ready={ready&&!buffering} saved={savedFrames} cover={item.photo_source===frameSource?item.photo_offset??undefined:undefined} onSeek={seekTo} onCadence={setCadence} onUnauthorized={onUnauthorized}/>}
-    {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">Recording unavailable.</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
+    {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">{quality==='original'?'Recording unavailable.':'Quality copy unavailable or still being prepared. Retry or switch to Original.'}</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
     <Group justify="space-between" align="center" gap="xs" className="observation-actions">
       <Button size="sm" variant={saved?'light':'filled'} color={saved?'pink':'teal'} leftSection={<IconHeart size={17} fill={saved?'currentColor':'none'}/>}
         disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':useClip?'Save frame':'Save photo'}</Button>
