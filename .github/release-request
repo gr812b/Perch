@@ -1,1 +1,1 @@
-Release per-viewer warm MSE decode timeline rebasing (PR #15). Full validation required; actual camera acceptance remains outstanding.
+Release corrected per-viewer warm MSE timeline with Ruff-compliant test imports (PR #15).
