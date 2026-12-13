@@ -1,1 +1,1 @@
-Release corrected per-viewer warm MSE timeline with Ruff-compliant test imports (PR #15).
+Release ManagedMediaSource iPhone playback support and autoplay recovery (PR #16).
