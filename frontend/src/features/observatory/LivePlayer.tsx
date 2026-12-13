@@ -47,21 +47,47 @@ export function LivePlayer() {
     // Safari requires remote playback to be disabled for ManagedMediaSource
     // when there is no alternate AirPlay source. Leave HLS/ordinary MSE alone.
     video.disableRemotePlayback = !useHls && !!selected?.isManaged;
+    // Set both the content attribute and the live property before attaching
+    // media: WebKit evaluates muted inline autoplay during initialization.
+    video.defaultMuted = true;
     video.muted = true;
+    video.autoplay = true;
     video.playsInline = true;
     const startedAt = performance.now();
     const timing = (stage: string) => console.info('Perch live ' + mode + ' ' + stage + ':', Math.round(performance.now() - startedAt), 'ms');
     timing('connecting');
 
     let startup = window.setTimeout(() => fail('startup timeout'), 30000);
+    let autoplayRetry: number | undefined;
+    let readyDenials = 0;
     function requestPlay() {
+      if (disposed || failed || started) return;
+      // The initial play() request can be rejected before Safari has decoded
+      // a frame. Never interpret that as a final autoplay-policy decision.
+      const ready = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+      video.muted = true;
       void video.play().catch(error => {
-        if (disposed || failed || started) return;
-        if (error?.name === 'NotAllowedError') {
+        if (disposed || failed || started || error?.name !== 'NotAllowedError') return;
+        if (!ready || document.hidden) return;
+        if (autoplayRetry !== undefined) return;
+        if (++readyDenials < 2) {
+          autoplayRetry = window.setTimeout(() => {
+            autoplayRetry = undefined;
+            requestPlay();
+          }, 500);
+        } else if (!useHls && nativeHls) {
+          // Native HLS has a different autoplay/attachment path on Apple.
+          fail('autoplay denied with ready media');
+        } else {
+          // Only a genuine, repeated policy denial on ready media may require
+          // a gesture (for example Safari Low Power Mode).
           clearTimeout(startup);
           setNeedsPlay(true);
         }
       });
+    }
+    function visibleAgain() {
+      if (!document.hidden) requestPlay();
     }
     function resumedByGesture() {
       if (disposed || failed || started) return;
@@ -83,6 +109,10 @@ export function LivePlayer() {
     function stop() {
       clearTimeout(startup);
       clearInterval(heartbeat);
+      if (autoplayRetry !== undefined) clearTimeout(autoplayRetry);
+      video.removeEventListener('loadeddata', requestPlay);
+      video.removeEventListener('canplay', requestPlay);
+      document.removeEventListener('visibilitychange', visibleAgain);
       video.onplaying = null;
       video.onerror = null;
       video.removeEventListener('play', resumedByGesture);
@@ -114,6 +144,7 @@ export function LivePlayer() {
     video.onplaying = () => {
       if (disposed || failed) return;
       started = true;
+      if (autoplayRetry !== undefined) clearTimeout(autoplayRetry);
       setNeedsPlay(false);
       lastTime = video.currentTime;
       lastProgress = Date.now();
@@ -124,6 +155,9 @@ export function LivePlayer() {
     };
     video.onerror = () => fail('video error ' + (video.error?.code ?? 'unknown'));
     video.addEventListener('play', resumedByGesture);
+    video.addEventListener('loadeddata', requestPlay);
+    video.addEventListener('canplay', requestPlay);
+    document.addEventListener('visibilitychange', visibleAgain);
 
     if (useHls) {
       const url = '/api/live-hls/stream.m3u8';
