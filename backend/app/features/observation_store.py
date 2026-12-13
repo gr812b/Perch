@@ -74,7 +74,7 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 4:
+            if version > 5:
                 raise RuntimeError("Database newer than this release; restore matching backup")
             if version == 0:
                 db.executescript("""
@@ -171,6 +171,37 @@ class Store:
                 COMMIT;
                 """)
 
+            if version < 5:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE IF NOT EXISTS personal_observations (
+                    account TEXT NOT NULL, observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    favorite INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', title TEXT,
+                    PRIMARY KEY(account, observation_id)
+                );
+                CREATE TABLE IF NOT EXISTS personal_sounds (
+                    account TEXT NOT NULL, sound_id INTEGER NOT NULL REFERENCES sounds(id),
+                    favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account, sound_id)
+                );
+                ALTER TABLE gallery_photos RENAME TO gallery_photos_legacy;
+                CREATE TABLE gallery_photos (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    digest TEXT NOT NULL, source_key TEXT NOT NULL,
+                    clip_offset REAL, saved_at REAL NOT NULL,
+                    media_type TEXT NOT NULL, data BLOB NOT NULL, thumbnail BLOB NOT NULL,
+                    account TEXT NOT NULL DEFAULT 'owner',
+                    UNIQUE(account, observation_id, source_key)
+                );
+                INSERT INTO gallery_photos(id,observation_id,digest,source_key,clip_offset,saved_at,media_type,data,thumbnail)
+                    SELECT id,observation_id,digest,source_key,clip_offset,saved_at,media_type,data,thumbnail
+                    FROM gallery_photos_legacy;
+                DROP TABLE gallery_photos_legacy;
+                CREATE INDEX gallery_observation ON gallery_photos(account, observation_id);
+                PRAGMA user_version=5;
+                COMMIT;
+                """)
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=15)
@@ -226,7 +257,32 @@ class Store:
         value["species"] = value["corrected_species"] if value["corrected"] else value["provider_species"]
         return Observation.model_validate(value)
 
-    def list(self, site, limit=50, before=None, species=None, favorite=False, unknown=False, start=None, end=None):
+    def account_view(self, db, row, account):
+        item = self.observation(row)
+        if account == "owner":
+            return item
+        personal = db.execute(
+            "SELECT favorite,note,title FROM personal_observations WHERE account=? AND observation_id=?",
+            (account, item.id),
+        ).fetchone()
+        return item.model_copy(update={
+            "favorite": bool(personal["favorite"]) if personal and account != "guest" else False,
+            "note": personal["note"] if personal and account != "guest" else "",
+            "title": personal["title"] if personal and account != "guest" else None,
+            "photo_version": None, "photo_offset": None, "photo_source": None,
+        })
+
+    @staticmethod
+    def favorite_filter(where, args, account):
+        if account == "owner":
+            where.append("favorite=1")
+        elif account == "guest":
+            where.append("0=1")
+        else:
+            where.append("EXISTS(SELECT 1 FROM personal_observations p WHERE p.observation_id=observations.id AND p.account=? AND p.favorite=1)")
+            args.append(account)
+
+    def list(self, site, limit=50, before=None, species=None, favorite=False, unknown=False, start=None, end=None, account="owner"):
         where, values = ["site=?", "hidden=0"], [site]
         if before is not None:
             with self.connect() as db:
@@ -248,13 +304,13 @@ class Store:
             where.append("observed_at<?")
             values.append(end)
         if favorite:
-            where.append("favorite=1")
+            self.favorite_filter(where, values, account)
         with self.connect() as db:
             rows = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE " + " AND ".join(where)
                               + " ORDER BY observed_at DESC,id DESC LIMIT ?", (*values, limit)).fetchall()
-            return [self.observation(row) for row in rows]
+            return [self.account_view(db, row, account) for row in rows]
 
-    def journal_days(self, site, zone, species=None, favorite=False, unknown=False):
+    def journal_days(self, site, zone, species=None, favorite=False, unknown=False, account="owner"):
         where, args = ["site=?", "hidden=0"], [site]
         if species is not None:
             where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END)=?")
@@ -262,7 +318,7 @@ class Store:
         if unknown:
             where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END) IS NULL")
         if favorite:
-            where.append("favorite=1")
+            self.favorite_filter(where, args, account)
         with self.connect() as db:
             db.create_function("local_day", 1, lambda at: datetime.fromtimestamp(at, zone).date().isoformat(),
                                deterministic=True)
@@ -270,19 +326,25 @@ class Store:
                               + " AND ".join(where) + " GROUP BY day ORDER BY day DESC", args).fetchall()
             return [dict(row) for row in rows]
 
-    def get(self, site, oid):
+    def get(self, site, oid, account="owner"):
         with self.connect() as db:
             row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
-            return self.observation(row) if row else None
+            return self.account_view(db, row, account) if row else None
 
-    def edit(self, site, oid, changes):
+    def edit(self, site, oid, changes, account="owner"):
         with self.connect() as db:
             row = db.execute("SELECT * FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
             if not row:
                 return None
             updates = dict(changes)
+            if account != "owner":
+                personal = {k: updates.pop(k) for k in ("favorite", "note", "title") if k in updates}
+                if personal:
+                    db.execute("INSERT OR IGNORE INTO personal_observations(account,observation_id) VALUES (?,?)", (account, oid))
+                    db.execute("UPDATE personal_observations SET " + ",".join(f"{k}=?" for k in personal) + " WHERE account=? AND observation_id=?", (*personal.values(), account, oid))
+                changes = updates.copy()
             if "species" in updates:
                 updates["corrected"] = True
                 updates["corrected_species"] = updates.pop("species")
@@ -294,7 +356,7 @@ class Store:
                            + " WHERE id=?", (*updates.values(), oid))
                 db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
                            (oid, time.time(), canonical(changes)))
-            return self.observation(db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE id=?", (oid,)).fetchone())
+            return self.account_view(db, db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE id=?", (oid,)).fetchone(), account)
 
     def stats(self, site):
         with self.connect() as db:
@@ -305,7 +367,7 @@ class Store:
             """, (site,)).fetchall()
             return [dict(row) for row in rows]
 
-    def home_summary(self, site, start, end, buckets):
+    def home_summary(self, site, start, end, buckets, account="owner"):
         width = (end - start) / buckets
         with self.connect() as db:
             counts = db.execute("""
@@ -315,6 +377,12 @@ class Store:
                 FROM observations
                 WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
             """, (site, start, end)).fetchone()
+            favorites = counts["favorites"]
+            if account != "owner":
+                favorites = 0 if account == "guest" else db.execute(
+                    "SELECT COUNT(*) FROM personal_observations p JOIN observations o ON o.id=p.observation_id WHERE p.account=? AND p.favorite=1 AND o.site=? AND o.hidden=0 AND o.observed_at>=? AND o.observed_at<?",
+                    (account, site, start, end),
+                ).fetchone()[0]
             activity = [0] * buckets
             rows = db.execute("""
                 SELECT CAST((observed_at-?)/? AS INTEGER) AS bucket, COUNT(*) AS captures
@@ -325,9 +393,9 @@ class Store:
             for row in rows:
                 activity[min(buckets - 1, row["bucket"])] += row["captures"]
         return {
-            **dict(counts), "activity": activity,
-            "recent": self.list(site, limit=8, start=start, end=end),
-            "saved": self.list(site, limit=4, favorite=True, start=start, end=end),
+            **dict(counts), "favorites": favorites, "activity": activity,
+            "recent": self.list(site, limit=8, start=start, end=end, account=account),
+            "saved": self.list(site, limit=4, favorite=True, start=start, end=end, account=account),
         }
 
     def evidence(self, site, oid):
@@ -375,11 +443,11 @@ class Store:
     @staticmethod
     def gallery_columns():
         return """g.id,g.observation_id,g.digest,g.source_key,g.clip_offset,g.saved_at,
-                  g.media_type,length(g.data) AS bytes,o.observed_at,o.title,
+                  g.media_type,length(g.data) AS bytes,o.observed_at,CASE WHEN g.account=\'owner\' THEN o.title ELSE (SELECT title FROM personal_observations p WHERE p.observation_id=o.id AND p.account=g.account) END AS title,
                   CASE WHEN o.corrected THEN o.corrected_species ELSE o.provider_species END AS species"""
 
-    def gallery_list(self, site, limit=60, before=None, oid=None, species=None):
-        where, args = ["o.site=?"], [site]
+    def gallery_list(self, site, limit=60, before=None, oid=None, species=None, account="owner"):
+        where, args = ["o.site=?", "g.account=?"], [site, account]
         if before is not None:
             where.append("g.id<?")
             args.append(before)
@@ -395,15 +463,15 @@ class Store:
                               " AND ".join(where) + " ORDER BY g.id DESC LIMIT ?", (*args, limit)).fetchall()
             return [dict(row) for row in rows]
 
-    def gallery_save(self, site, oid, source_key, offset, mime, data, thumbnail, budget):
+    def gallery_save(self, site, oid, source_key, offset, mime, data, thumbnail, budget, account="owner"):
         digest = hashlib.sha256(data).hexdigest()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             if not db.execute("SELECT 1 FROM observations WHERE site=? AND id=? AND hidden=0",
                               (site, oid)).fetchone():
                 raise LookupError("Observation not found")
-            existing = db.execute("SELECT id FROM gallery_photos WHERE observation_id=? AND source_key=?",
-                                  (oid, source_key)).fetchone()
+            existing = db.execute("SELECT id FROM gallery_photos WHERE observation_id=? AND source_key=? AND account=?",
+                                  (oid, source_key, account)).fetchone()
             if existing:
                 pid = existing[0]
             else:
@@ -413,25 +481,25 @@ class Store:
                 if used + len(data) + len(thumbnail) > budget:
                     raise ValueError("Photo storage budget reached")
                 pid = db.execute("""
-                    INSERT INTO gallery_photos(observation_id,digest,source_key,clip_offset,saved_at,media_type,data,thumbnail)
-                    VALUES (?,?,?,?,?,?,?,?)
-                """, (oid, digest, source_key, offset, time.time(), mime, data, thumbnail)).lastrowid
+                    INSERT INTO gallery_photos(observation_id,digest,source_key,clip_offset,saved_at,media_type,data,thumbnail,account)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                """, (oid, digest, source_key, offset, time.time(), mime, data, thumbnail, account)).lastrowid
             return dict(db.execute("SELECT " + self.gallery_columns() +
                                    " FROM gallery_photos g JOIN observations o ON o.id=g.observation_id WHERE g.id=?",
                                    (pid,)).fetchone())
 
-    def gallery_media(self, site, pid, thumbnail=False):
+    def gallery_media(self, site, pid, thumbnail=False, account="owner"):
         column = "thumbnail" if thumbnail else "data"
         with self.connect() as db:
             row = db.execute(f"SELECT g.{column} AS data,g.media_type FROM gallery_photos g "
-                             "JOIN observations o ON o.id=g.observation_id WHERE o.site=? AND g.id=?",
-                             (site, pid)).fetchone()
+                             "JOIN observations o ON o.id=g.observation_id WHERE o.site=? AND g.id=? AND g.account=?",
+                             (site, pid, account)).fetchone()
             return dict(row) if row else None
 
-    def gallery_remove(self, site, pid):
+    def gallery_remove(self, site, pid, account="owner"):
         with self.connect() as db:
-            return db.execute("DELETE FROM gallery_photos WHERE id=? AND observation_id IN "
-                              "(SELECT id FROM observations WHERE site=?)", (pid, site)).rowcount > 0
+            return db.execute("DELETE FROM gallery_photos WHERE id=? AND account=? AND observation_id IN "
+                              "(SELECT id FROM observations WHERE site=?)", (pid, account, site)).rowcount > 0
 
     def activity_rows(self, site, start, end):
         with self.connect() as db:
@@ -443,7 +511,7 @@ class Store:
             """, (site, start, end))
             return [dict(row) for row in rows]
 
-    def timeline(self, site, start, end, limit=5001):
+    def timeline(self, site, start, end, limit=5001, account="owner"):
         with self.connect() as db:
             rows = db.execute("""
                 SELECT id, title, observed_at, start, end,
@@ -453,7 +521,12 @@ class Store:
                     OR (start IS NOT NULL AND end IS NOT NULL AND start<? AND end>?)
                 ) ORDER BY observed_at,id LIMIT ?
             """, (site, start, end, end, start, limit)).fetchall()
-            return [dict(row) for row in rows]
+            result = [dict(row) for row in rows]
+            if account != "owner":
+                for item in result:
+                    personal = db.execute("SELECT title FROM personal_observations WHERE account=? AND observation_id=?", (account, item["id"])).fetchone()
+                    item["title"] = personal["title"] if personal and account != "guest" else None
+            return result
 
     def frame(self, oid):
         with self.connect() as db:
