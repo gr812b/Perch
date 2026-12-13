@@ -1,0 +1,329 @@
+"""Independent acoustic journal backed by a replaceable BirdNET-Go provider."""
+import hashlib
+import json
+import logging
+import math
+import os
+import re
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from pydantic import BaseModel, Field
+
+from app.features.observation_api import auth, mutation
+from app.features.observation_store import canonical, utc
+
+router = APIRouter(prefix="/api", tags=["sounds"])
+log = logging.getLogger(__name__)
+MAX_AUDIO = 8 * 1024 * 1024
+MAX_IMAGE = 2 * 1024 * 1024
+SPECIES = "COALESCE(corrected_species, provider_species)"
+
+
+class Sound(BaseModel):
+    id: int
+    observed_at: float
+    start: float | None
+    end: float | None
+    provider_species: str
+    species: str
+    scientific_name: str
+    confidence: float
+    model: str
+    source: str
+    has_audio: bool
+    favorite: bool
+    preserved: bool
+
+
+class SoundPage(BaseModel):
+    items: list[Sound]
+    next_offset: int | None
+    configured: bool
+    last_sync: float | None
+    sync_error: str | None
+
+
+class SoundEdit(BaseModel):
+    favorite: bool | None = None
+    species: str | None = Field(default=None, max_length=160)
+    reset_species: bool = False
+
+
+def sound(row):
+    return Sound.model_validate(dict(row))
+
+
+def normalize(raw):
+    pid = raw["id"]
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
+        raise ValueError("Invalid provider ID")
+    source = raw["source"]["id"]
+    stamp = utc(raw["timestamp"])
+    start = utc(raw["beginTime"]) if raw.get("beginTime") else None
+    end = utc(raw["endTime"]) if raw.get("endTime") else None
+    score = float(raw["confidence"])
+    if not math.isfinite(score) or not 0 <= score <= 1 or (start is not None and end is not None and end < start):
+        raise ValueError("Invalid acoustic detection")
+    if not isinstance(source, str) or not source or not raw["commonName"] or not raw["scientificName"]:
+        raise ValueError("Missing acoustic identity")
+    models = sorted({f'{m["modelName"]} {m["modelVersion"]}' for m in raw.get("modelContributions", [])})
+    return (pid, source, stamp, start, end, raw["commonName"], raw["scientificName"],
+            score, ", ".join(models) or "Unknown model", raw.get("clipName") or "")
+
+
+class Sounds:
+    def __init__(self, store, settings):
+        self.store = store
+        self.site = settings.site
+        self.url = os.getenv("PERCH_BIRDNET_URL", "").rstrip("/")
+        self.source = os.getenv("PERCH_BIRDNET_SOURCE", "")
+        cutoff = os.getenv("PERCH_BIRDNET_IMPORT_FROM") or os.getenv("PERCH_IMPORT_FROM")
+        self.cutoff = utc(cutoff) if cutoff else None
+        self.budget = int(os.getenv("PERCH_SOUND_BUDGET_MB", "512")) * 1024 * 1024
+        self.client = httpx.Client(timeout=httpx.Timeout(30, connect=5), follow_redirects=False,
+                                   trust_env=False, limits=httpx.Limits(max_connections=4))
+        self.stop = threading.Event()
+        self.thread = None
+        self.state_key = f"sounds:{self.site}:{self.source}"
+        if self.url:
+            parsed = urlsplit(self.url)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username or not self.source:
+                raise ValueError("Configure a fixed BirdNET-Go origin and exact source ID")
+
+    def status(self):
+        return self.store.get_state(self.state_key, {})
+
+    def start(self):
+        if self.url:
+            self.thread = threading.Thread(target=self.run, daemon=True, name="perch-sounds")
+            self.thread.start()
+
+    def close(self):
+        self.stop.set()
+        if self.thread:
+            self.thread.join(timeout=35)
+        self.client.close()
+
+    def run(self):
+        while not self.stop.is_set():
+            try:
+                self.sync()
+            except Exception:
+                log.exception("Acoustic sync failed")
+                self.store.set_state(self.state_key, {**self.status(), "error": "BirdNET-Go sync failed; see API logs"})
+            self.stop.wait(45)
+
+    def get_json(self, path, **params):
+        r = self.client.get(self.url + "/api/v2/" + path, params=params)
+        r.raise_for_status()
+        return r.json()
+
+    def sync(self):
+        now = time.time()
+        previous = self.status().get("last_sync", now - 86400)
+        # Provider date filters use its local zone. Include a full extra day
+        # around the UTC watermark and deduplicate provider revisions.
+        since = max(self.cutoff or 0, previous - 3600)
+        first = (datetime.fromtimestamp(since, UTC) - timedelta(days=1)).date().isoformat()
+        last = (datetime.fromtimestamp(now, UTC) + timedelta(days=1)).date().isoformat()
+        offset = 0
+        for _ in range(100):
+            if self.stop.is_set():
+                return
+            page = self.get_json("detections", start_date=first, end_date=last,
+                                 source=self.source, limit=200, offset=offset, sortBy="date_asc")
+            rows = page["data"]
+            if not isinstance(rows, list):
+                raise ValueError("Unexpected acoustic page")
+            for raw in rows:
+                if raw["source"]["id"] != self.source:
+                    continue
+                values = normalize(raw)
+                if self.cutoff is not None and values[2] < self.cutoff:
+                    continue
+                self.ingest(values, raw)
+            offset += len(rows)
+            if offset >= page["total"]:
+                self.store.set_state(self.state_key, {"last_sync": now, "error": None})
+                return
+            if not rows:
+                raise ValueError("Incomplete acoustic page")
+        raise ValueError("Acoustic catch-up exceeded bounded page limit")
+
+    def ingest(self, values, raw):
+        payload = canonical(raw)
+        with self.store.connect() as db:
+            db.execute("""
+                INSERT INTO sounds(site, provider_id, source, observed_at, start, end,
+                    provider_species, scientific_name, confidence, model, clip_name)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(site,source,provider_id,observed_at) DO UPDATE SET
+                    start=excluded.start,end=excluded.end,provider_species=excluded.provider_species,
+                    scientific_name=excluded.scientific_name,confidence=excluded.confidence,
+                    model=excluded.model,clip_name=excluded.clip_name
+                """, (self.site, *values))
+            oid = db.execute("SELECT id FROM sounds WHERE site=? AND source=? AND provider_id=? AND observed_at=?",
+                             (self.site, values[1], values[0], values[2])).fetchone()[0]
+            db.execute("INSERT OR IGNORE INTO sound_revisions VALUES (?,?,?,?)",
+                       (oid, hashlib.sha256(payload.encode()).hexdigest(), time.time(), payload))
+
+    def row(self, oid):
+        with self.store.connect() as db:
+            row = db.execute("SELECT *, " + SPECIES + " AS species, "
+                             "(clip_name!='' OR audio IS NOT NULL) AS has_audio, "
+                             "(audio IS NOT NULL) AS preserved FROM sounds WHERE site=? AND id=?",
+                             (self.site, oid)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Sound not found")
+        return row
+
+    def page(self, limit, offset, species, favorite, confidence, start, end, sort):
+        where, args = ["site=?", "confidence>=?"], [self.site, confidence]
+        for condition, value in ((SPECIES+"=?", species), ("observed_at>=?", start),
+                                 ("observed_at<?", end)):
+            if value is not None:
+                where.append(condition)
+                args.append(value)
+        if favorite:
+            where.append("favorite=1")
+        order = {"time": "observed_at DESC,id DESC",
+                 "species": SPECIES + " COLLATE NOCASE,observed_at DESC,id DESC",
+                 "confidence": "confidence DESC,observed_at DESC,id DESC"}[sort]
+        with self.store.connect() as db:
+            rows = db.execute("SELECT id,observed_at,start,end,provider_species," + SPECIES +
+                              " AS species,scientific_name,confidence,model,source,favorite,"
+                              "(clip_name!='' OR audio IS NOT NULL) AS has_audio,"
+                              "(audio IS NOT NULL) AS preserved FROM sounds WHERE " +
+                              " AND ".join(where) + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+                              (*args, limit+1, offset)).fetchall()
+        status = self.status()
+        return SoundPage(items=[sound(r) for r in rows[:limit]],
+                         next_offset=offset+limit if len(rows)>limit else None,
+                         configured=bool(self.url), last_sync=status.get("last_sync"),
+                         sync_error=status.get("error"))
+
+    def species(self):
+        with self.store.connect() as db:
+            return [r[0] for r in db.execute("SELECT DISTINCT " + SPECIES +
+                                            " AS species FROM sounds WHERE site=? ORDER BY species COLLATE NOCASE",
+                                            (self.site,))]
+
+    def media(self, row, image=False):
+        cached = row["spectrogram"] if image else row["audio"]
+        if cached is not None:
+            return bytes(cached), "image/png" if image else "audio/flac"
+        if not self.url or row["source"] != self.source or not row["clip_name"]:
+            raise HTTPException(404, "Sound media unavailable")
+        pid = row["provider_id"]
+        try:
+            # IDs may be reused after an upstream database reset. Check the
+            # original timestamp, source and clip identity before serving media.
+            raw = self.get_json(f"detections/{pid}")
+            if (raw["id"] != pid or raw["source"]["id"] != row["source"]
+                    or utc(raw["timestamp"]) != row["observed_at"]
+                    or raw.get("clipName") != row["clip_name"]):
+                raise HTTPException(404, "Original sound unavailable")
+            path = f"spectrogram/{pid}?raw=true&size=lg" if image else f"media/audio?id={pid}"
+            cap = MAX_IMAGE if image else MAX_AUDIO
+            data = bytearray()
+            with self.client.stream("GET", self.url + "/api/v2/" + path) as r:
+                if r.status_code == 404:
+                    raise HTTPException(404, "Sound media expired or not yet available")
+                r.raise_for_status()
+                for chunk in r.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > cap:
+                        raise ValueError("Oversized sound media")
+            signature = b"\x89PNG\r\n\x1a\n" if image else b"fLaC"
+            if not data.startswith(signature):
+                raise ValueError("Unexpected sound media format")
+            return bytes(data), "image/png" if image else "audio/flac"
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(502, "BirdNET-Go media unavailable") from exc
+
+    def edit(self, oid, edit):
+        row = self.row(oid)
+        data = image = None
+        if edit.favorite is True and row["audio"] is None:
+            data, _ = self.media(row)
+            try:
+                image, _ = self.media(row, image=True)
+            except HTTPException:
+                pass  # Audio preservation must not depend on a generated preview.
+        if edit.species is not None and (not edit.species.strip() or edit.reset_species):
+            raise HTTPException(400, "Choose a correction or reset")
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            current = db.execute("SELECT audio FROM sounds WHERE site=? AND id=?",
+                                 (self.site, oid)).fetchone()
+            if data is not None and current[0] is None:
+                used = db.execute("SELECT COALESCE(SUM(COALESCE(length(audio),0)+COALESCE(length(spectrogram),0)),0) FROM sounds").fetchone()[0]
+                if used + len(data) + len(image or b"") > self.budget:
+                    raise HTTPException(507, "Saved sound storage budget reached")
+                db.execute("UPDATE sounds SET audio=?,spectrogram=? WHERE id=?", (data,image,oid))
+            if edit.favorite is not None:
+                db.execute("UPDATE sounds SET favorite=? WHERE id=?", (edit.favorite,oid))
+            if edit.reset_species or edit.species is not None:
+                db.execute("UPDATE sounds SET corrected_species=? WHERE id=?",
+                           (None if edit.reset_species else edit.species.strip(),oid))
+            db.execute("INSERT INTO sound_annotations(sound_id,created_at,payload) VALUES (?,?,?)",
+                       (oid,time.time(),canonical(edit.model_dump(exclude_unset=True))))
+        return sound(self.row(oid))
+
+
+@router.get("/sounds", dependencies=[Depends(auth)])
+def list_sounds(request: Request, limit: int = Query(40, ge=1, le=100),
+                offset: int = Query(0, ge=0), species: str | None = None,
+                favorite: bool = False, confidence: float = Query(0, ge=0, le=1),
+                start: float | None = None, end: float | None = None,
+                sort: str = Query("time", pattern="^(time|species|confidence)$")) -> SoundPage:
+    if any(x is not None and not math.isfinite(x) for x in (start,end)) or (start is not None and end is not None and start>=end):
+        raise HTTPException(400, "Invalid date range")
+    return request.app.state.sounds.page(limit,offset,species,favorite,confidence,start,end,sort)
+
+
+@router.get("/sounds/species", dependencies=[Depends(auth)])
+def sound_species(request: Request) -> list[str]:
+    return request.app.state.sounds.species()
+
+
+@router.patch("/sounds/{oid}", dependencies=[Depends(mutation)])
+def edit_sound(oid: int, edit: SoundEdit, request: Request) -> Sound:
+    return request.app.state.sounds.edit(oid,edit)
+
+
+@router.get("/sounds/{oid}/audio", dependencies=[Depends(auth)], response_class=Response)
+def audio(oid: int, request: Request, download: bool = False):
+    provider = request.app.state.sounds
+    row = provider.row(oid)
+    data, mime = provider.media(row)
+    headers = {"Accept-Ranges": "bytes"}
+    if download:
+        if request.app.state.settings.replay_profile:
+            raise HTTPException(403, "Replay media cannot be exported")
+        headers["Content-Disposition"] = f'attachment; filename="Perch-sound-{oid}.flac"'
+    value = request.headers.get("range")
+    if not value:
+        return Response(data, media_type=mime, headers=headers)
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", value)
+    if not match or not any(match.groups()):
+        return Response(status_code=416, headers={"Content-Range": f"bytes */{len(data)}"})
+    first,last = match.groups()
+    start = int(first) if first else max(0,len(data)-int(last))
+    end = min(len(data)-1,int(last)) if first and last else len(data)-1
+    if start>end:
+        return Response(status_code=416, headers={"Content-Range": f"bytes */{len(data)}"})
+    headers["Content-Range"] = f"bytes {start}-{end}/{len(data)}"
+    return Response(data[start:end+1],status_code=206,media_type=mime,headers=headers)
+
+
+@router.get("/sounds/{oid}/spectrogram", dependencies=[Depends(auth)], response_class=Response)
+def spectrogram(oid: int, request: Request):
+    provider = request.app.state.sounds
+    data,mime = provider.media(provider.row(oid),image=True)
+    return Response(data,media_type=mime)
