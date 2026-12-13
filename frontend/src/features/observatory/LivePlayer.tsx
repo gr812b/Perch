@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Group, Text, Title } from '@mantine/core';
+import { Button, Group, Select, Text, Title } from '@mantine/core';
+
+import { api } from '../../api/client';
 
 type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -24,6 +26,14 @@ export function LivePlayer() {
   const [attempt, retry] = useState(0);
   const [fallback, setFallback] = useState(false);
   const [needsPlay, setNeedsPlay] = useState(false);
+  const [quality,setQuality]=useState('original');
+  const [qualities,setQualities]=useState(['original']);
+  const [resolution,setResolution]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    void Promise.resolve(api.GET('/api/live-qualities')).then(r=>{if(active&&r?.data?.includes('original'))setQualities(r.data);}).catch(()=>{});
+    return()=>{active=false;};
+  },[]);
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
@@ -44,6 +54,7 @@ export function LivePlayer() {
     let lastProgress = Date.now();
     setConnection(failures.current ? 'reconnecting' : 'connecting');
     setNeedsPlay(false);
+    setResolution(0);
     // Safari requires remote playback to be disabled for ManagedMediaSource
     // when there is no alternate AirPlay source. Leave HLS/ordinary MSE alone.
     video.disableRemotePlayback = !useHls && !!selected?.isManaged;
@@ -129,6 +140,7 @@ export function LivePlayer() {
     video.onplaying = () => {
       if (disposed || failed) return;
       started = true;
+      setResolution(video.videoHeight);
       setNeedsPlay(false);
       lastTime = video.currentTime;
       lastProgress = Date.now();
@@ -144,7 +156,7 @@ export function LivePlayer() {
     document.addEventListener('visibilitychange', visibleAgain);
 
     if (useHls) {
-      const url = '/api/live-hls/stream.m3u8';
+      const url = '/api/live-hls/stream.m3u8'+(quality==='original'?'':'?quality='+quality);
       if (nativeHls) {
         video.src = url;
         requestPlay();
@@ -203,6 +215,7 @@ export function LivePlayer() {
       media.addEventListener('sourceopen', () => {
         if (disposed || failed) return;
         const url = new URL('/api/live', window.location.href);
+        if(quality!=='original')url.searchParams.set('quality',quality);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
         ws = new WebSocket(url);
         ws.binaryType = 'arraybuffer';
@@ -243,11 +256,12 @@ export function LivePlayer() {
       if (retryTimer !== undefined) clearTimeout(retryTimer);
       if (!failed) stop();
     };
-  }, [attempt, fallback]);
+  }, [attempt, fallback, quality]);
   return <div className="live-player">
     <Group justify="space-between" mb="sm" wrap="nowrap">
       <Title order={3} size="h4">Camera</Title>
       <Group gap="xs">
+        <Select size="xs" w={125} aria-label="Live quality" allowDeselect={false} value={quality} onChange={next=>{if(next&&next!==quality){failures.current=0;setFallback(false);setQuality(next);}}} data={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}/>
         <Text size="xs" c={connection === 'live' ? 'red.4' : 'dimmed'} role="status" className="camera-status">
           <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
           {connection === 'live' ? 'Live' : needsPlay ? 'Tap to play' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
