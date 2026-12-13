@@ -1,1 +1,1 @@
-Re-request warm live playback release after fixing Ruff TRY004 on non-binary MSE message (bca00c90e74f25bfea0684898d9265503a2cb3b0). Full validation required.
+Release per-viewer warm MSE decode timeline rebasing (PR #15). Full validation required; actual camera acceptance remains outstanding.
