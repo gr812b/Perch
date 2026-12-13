@@ -1,10 +1,10 @@
 # Sounds: BirdNET-Go provider
 
-The acoustic journal is independent of visual captures. BirdNET-Go listens to the camera and produces detections and FLAC clips. Perch periodically imports the provider records, stores raw revisions and owner annotations, and accesses audio and spectrograms through its authenticated API. Favorites copy the original FLAC into the Perch SQLite database (with a spectrogram when available), under the independent PERCH_SOUND_BUDGET_MB budget. Removing a star does not delete preserved evidence. An audio file without a cached spectrogram remains playable after provider loss, but its spectrogram may be unavailable.
+The acoustic journal is independent of visual captures. BirdNET-Go listens to the camera and produces detections and FLAC clips. Perch periodically imports the provider records, stores raw revisions and owner annotations, and accesses audio and spectrograms through its authenticated API. Favorites copy the original FLAC into the Perch SQLite database (with a spectrogram when available), under the independent PERCH_SOUND_BUDGET_MB budget. Removing a star does not delete preserved evidence. An audio file without a cached spectrogram remains playable after provider loss, but its spectrogram may be unavailable. The journal currently assumes the configured FLAC export format; changing the provider to another format needs a matching adapter update.
 
 ## Existing lab setup
 
-Use the existing standalone BirdNET-Go service, connected to perch-frigate_default, with its HTTP port bound to loopback only. Keep the current downloaded V3.0 model and settings. Pin the exact running image digest before upgrading it. No changes to Frigate, the virtual camera or YA-WAMF are needed. No BirdNET-Go public reverse proxy, external reporting or public sharing of restricted replay media.
+Use the existing standalone BirdNET-Go service, connected to perch-frigate_default, with its HTTP port bound to loopback only. Keep the current downloaded V3.0 model and settings. The tracked [sidecar Compose file](../deploy/birdnet-go/docker-compose.yaml) records the arrangement. Set BIRDNET_IMAGE to the exact running image digest, PERCH_UID/GID to the host user, and retain the existing config and data mounts; never reinstall the downloaded model just for an app release. No changes to Frigate, the virtual camera or YA-WAMF are needed. No BirdNET-Go public reverse proxy, external reporting or public sharing of restricted replay media.
 
 In the Perch deployment .env:
 
