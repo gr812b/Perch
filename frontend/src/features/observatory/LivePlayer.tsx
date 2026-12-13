@@ -64,7 +64,7 @@ export function LivePlayer() {
       console.warn('Perch live ' + mode + ' failed:', reason);
       stop();
       previewStarted.current = performance.now();
-      setPreviewReady(false);
+      if (started) setPreviewReady(false);
       failures.current++;
       setConnection('reconnecting');
       // A failed HLS session is disposable. Alternate transports when possible,
@@ -196,7 +196,7 @@ export function LivePlayer() {
     <div className="live-stage">
       <video className="live-frame" ref={ref} controls autoPlay muted playsInline aria-label="Live camera video" />
       {connection !== 'live' && <div className="live-preview" aria-hidden="true">
-        <img src="/api/preview" alt="" className={previewReady ? 'is-ready' : ''}
+        <img src={'/api/preview?attempt=' + attempt} alt="" className={previewReady ? 'is-ready' : ''}
           onLoad={() => { setPreviewReady(true); console.info('Perch camera preview:', Math.round(performance.now() - previewStarted.current), 'ms'); }}
           onError={() => setPreviewReady(false)}/>
         {previewReady && <span>Camera snapshot</span>}
