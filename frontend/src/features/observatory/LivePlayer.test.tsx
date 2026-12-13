@@ -67,10 +67,12 @@ test('managed MSE attaches to srcObject with remote playback disabled and cleans
 });
 
 
-test('an early autoplay rejection does not interrupt startup; canplay retries automatically', async () => {
+test('autoplay denial immediately offers a gesture even before a frame is decoded', async () => {
+  vi.useFakeTimers();
   vi.stubGlobal('MediaSource', undefined);
   vi.stubGlobal('ManagedMediaSource', undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
     .mockRejectedValueOnce(new DOMException('Autoplay blocked', 'NotAllowedError'))
     .mockResolvedValue(undefined);
@@ -79,35 +81,36 @@ test('an early autoplay rejection does not interrupt startup; canplay retries au
   render(<MantineProvider><LivePlayer/></MantineProvider>);
   const video = screen.getByLabelText('Live camera video') as HTMLVideoElement;
   await act(async () => {});
-  expect(screen.queryByRole('button', {name: 'Play video'})).toBeNull();
-  expect(screen.getByRole('status').textContent).toBe('Connecting');
+  expect(screen.getByRole('status').textContent).toBe('Tap to play');
   expect(video.defaultMuted && video.muted && video.autoplay && video.playsInline).toBe(true);
-  Object.defineProperty(video, 'readyState', {value: 3, configurable: true});
-  fireEvent.canPlay(video);
+  await act(async () => { await vi.advanceTimersByTimeAsync(31000); });
+  expect(screen.getByRole('status').textContent).toBe('Tap to play');
+  expect(video.getAttribute('src')).toBe('/api/live-hls/stream.m3u8');
+  fireEvent.click(screen.getByRole('button', {name: 'Play video'}));
   expect(play).toHaveBeenCalledTimes(2);
+  fireEvent.play(video);
   fireEvent.playing(video);
   expect(screen.getByRole('status').textContent).toBe('Live');
+  expect(screen.queryByRole('button', {name: 'Play video'})).toBeNull();
 });
 
-test('a repeated autoplay rejection on ready media offers a last-resort play action', async () => {
-  vi.useFakeTimers();
+test('readiness retries autoplay without requiring a gesture if policy permits', async () => {
   vi.stubGlobal('MediaSource', undefined);
   vi.stubGlobal('ManagedMediaSource', undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
-  vi.spyOn(HTMLMediaElement.prototype, 'readyState', 'get').mockReturnValue(3);
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
-    .mockRejectedValueOnce(new DOMException('Autoplay blocked', 'NotAllowedError'))
     .mockRejectedValueOnce(new DOMException('Autoplay blocked', 'NotAllowedError'))
     .mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
   render(<MantineProvider><LivePlayer/></MantineProvider>);
+  const video = screen.getByLabelText('Live camera video');
   await act(async () => {});
-  expect(screen.queryByRole('button', {name: 'Play video'})).toBeNull();
-  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
-  fireEvent.click(screen.getByRole('button', {name: 'Play video'}));
-  expect(play).toHaveBeenCalledTimes(3);
-  fireEvent.playing(screen.getByLabelText('Live camera video'));
+  expect(screen.getByRole('button', {name: 'Play video'})).toBeTruthy();
+  fireEvent.canPlay(video);
+  expect(play).toHaveBeenCalledTimes(2);
+  fireEvent.playing(video);
+  expect(screen.getByRole('status').textContent).toBe('Live');
   expect(screen.queryByRole('button', {name: 'Play video'})).toBeNull();
 });
