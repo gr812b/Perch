@@ -18,7 +18,7 @@ def validate(path):
         if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
             raise ValueError("Backup integrity check failed")
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (1, 2, 3, 4):
+        if version not in (1, 2, 3, 4, 5):
             raise ValueError("Unsupported backup schema")
         required = {"observations", "revisions", "annotations", "frames", "clips", "state", "sessions"}
         if version >= 2:
@@ -27,6 +27,8 @@ def validate(path):
             required.add("gallery_photos")
         if version >= 4:
             required.update({"sounds", "sound_revisions", "sound_annotations"})
+        if version >= 5:
+            required.update({"personal_observations", "personal_sounds", "personal_covers"})
         actual = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if not required <= actual:
             raise ValueError("Not a Perch journal database")
@@ -37,7 +39,7 @@ def main():
     parser.add_argument("command", choices=["hash-password", "backup", "restore"])
     args = parser.parse_args()
     if args.command == "hash-password":
-        password = getpass.getpass("Owner password: ")
+        password = getpass.getpass("Account password: ")
         if len(password) < 12 or len(password) > 1024:
             raise ValueError("Use a password of 12–1024 characters")
         if password != getpass.getpass("Repeat password: "):
