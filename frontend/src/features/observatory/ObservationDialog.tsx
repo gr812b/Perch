@@ -210,7 +210,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
       {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
         :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
-      {hasClip&&<video className="dialog-video" ref={video} playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
+      {hasClip&&<video className="dialog-video" ref={video} tabIndex={0} data-autofocus={useClip||undefined} playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
         onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){if(Number.isFinite(v.duration))v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
         onPause={mediaReady}
         onSeeking={()=>{setReady(false);setBuffering(true);}}
