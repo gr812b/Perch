@@ -74,7 +74,7 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 3:
+            if version > 4:
                 raise RuntimeError("Database newer than this release; restore matching backup")
             if version == 0:
                 db.executescript("""
@@ -142,6 +142,32 @@ class Store:
                 );
                 CREATE INDEX gallery_observation ON gallery_photos(observation_id);
                 PRAGMA user_version=3;
+                COMMIT;
+                """)
+
+            if version < 4:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE sounds (
+                    id INTEGER PRIMARY KEY, site TEXT NOT NULL, provider_id INTEGER NOT NULL,
+                    source TEXT NOT NULL, observed_at REAL NOT NULL, start REAL, end REAL,
+                    provider_species TEXT NOT NULL, scientific_name TEXT NOT NULL,
+                    confidence REAL NOT NULL, model TEXT NOT NULL, clip_name TEXT NOT NULL,
+                    corrected_species TEXT, favorite INTEGER NOT NULL DEFAULT 0,
+                    audio BLOB, spectrogram BLOB,
+                    UNIQUE(site,source,provider_id,observed_at)
+                );
+                CREATE INDEX sounds_time ON sounds(site,observed_at DESC,id DESC);
+                CREATE TABLE sound_revisions (
+                    sound_id INTEGER NOT NULL REFERENCES sounds(id),
+                    digest TEXT NOT NULL, captured_at REAL NOT NULL, payload TEXT NOT NULL,
+                    PRIMARY KEY(sound_id,digest)
+                );
+                CREATE TABLE sound_annotations (
+                    id INTEGER PRIMARY KEY, sound_id INTEGER NOT NULL REFERENCES sounds(id),
+                    created_at REAL NOT NULL, payload TEXT NOT NULL
+                );
+                PRAGMA user_version=4;
                 COMMIT;
                 """)
 
