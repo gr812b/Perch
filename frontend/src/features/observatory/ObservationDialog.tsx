@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
-import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Menu, Modal, Select, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2 } from '@tabler/icons-react';
 import { FrameTimeline } from './FrameTimeline';
+import { PlayerControls } from './PlayerControls';
 import { useRecordingSource } from './useRecordingSource';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
@@ -218,14 +219,18 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
         onError={()=>{setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);}}/>}
       {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':quality==='original'?'Loading recording…':'Preparing '+quality.toUpperCase()+' recording…'}</Text></div>}
+      {useClip&&<PlayerControls video={video} quality={quality} qualities={[{value:'original',label:originalHeight?'Original ('+originalHeight+'p)':'Original'},...(item.end!=null&&originalHeight>720?[{value:'hd',label:'HD (720p)'}]:[]),...(item.end!=null&&originalHeight>480?[{value:'sd',label:'SD (480p)'}]:[])]}
+        onQuality={changeQuality} onFullscreen={()=>void fullscreen()} position={playhead} duration={duration} ready={ready&&!buffering}
+        onStep={direction=>{const v=video.current;if(v&&!v.seeking&&v.readyState>=2)seekTo(Math.max(0,Math.min(duration-.001,v.currentTime+direction*(cadence||1/30))));}}/>}
     </div>
-    {hasClip&&item.end!=null&&<Group justify="space-between" align="center"><Select size="xs" w={175} aria-label="Recording quality" value={quality} allowDeselect={false} onChange={changeQuality} data={[{value:'original',label:originalHeight?'Original ('+originalHeight+'p)':'Original'},...(originalHeight>720?[{value:'hd',label:'HD (720p)'}]:[]),...(originalHeight>480?[{value:'sd',label:'SD (480p)'}]:[])]}/>{quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}</Group>}
+    {clipError&&quality!=='original'&&<Button size="xs" variant="light" onClick={()=>changeQuality('original')}>Switch to original quality</Button>}
     {useClip&&<FrameTimeline video={video} base={base} preserved={playbackPreserved} duration={duration} position={playhead} ready={ready&&!buffering} saved={savedFrames} cover={item.photo_source===frameSource?item.photo_offset??undefined:undefined} onSeek={seekTo} onCadence={setCadence} onUnauthorized={onUnauthorized}/>}
+    {useClip&&quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}
     {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">{quality==='original'?'Recording unavailable.':'Quality copy unavailable or still being prepared. Retry or switch to Original.'}</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
     <Group justify="space-between" align="center" gap="xs" className="observation-actions">
       <Button size="sm" variant={saved?'light':'filled'} color={saved?'pink':'teal'} leftSection={<IconHeart size={17} fill={saved?'currentColor':'none'}/>}
         disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':useClip?'Save frame':'Save photo'}</Button>
-      <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} fullscreenDisabled={useClip?false:photoError} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
+      <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} hideFullscreen={useClip} fullscreenDisabled={photoError} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
     </Group>
     <Group justify="space-between" gap="xs" className="photo-save-feedback">
       <Text size="xs" role="status">{feedback||'\u00a0'}</Text>
