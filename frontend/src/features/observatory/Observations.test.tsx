@@ -107,6 +107,11 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   fireEvent.loadedData(player);
   await waitFor(()=>expect(document.querySelectorAll('.frame-track-cell img')).toHaveLength(8));
   expect(document.querySelectorAll('video')).toHaveLength(1);
+  const controls=screen.getByRole('group',{name:'Recording controls'});
+  expect(player.parentElement?.contains(controls)).toBe(true);
+  expect(controls.contains(screen.getByRole('button',{name:'Play recording'}))).toBe(true);
+  expect(controls.contains(screen.getByRole('button',{name:'Recording quality'}))).toBe(true);
+  expect(player.parentElement?.contains(screen.getByRole('slider',{name:'Recording timeline'}))).toBe(false);
   expect(save.disabled).toBe(false);
   player.currentTime=12.5;
   fireEvent.seeking(player);
