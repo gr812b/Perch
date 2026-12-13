@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RefObject, PointerEvent } from 'react';
-import { ActionIcon, Group, Text, Tooltip } from '@mantine/core';
-import { IconHeart, IconPlayerPlay, IconPlayerPause, IconPlayerSkipBack, IconPlayerSkipForward, IconVolume, IconVolumeOff } from '@tabler/icons-react';
+import { Text } from '@mantine/core';
+import { IconHeart } from '@tabler/icons-react';
 import { api } from '../../api/client';
 
 type SavedFrame={id:number;offset:number};
@@ -17,8 +17,6 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
   const key=base+':'+preserved;
   const [previews,setPreviews]=useState<Preview[]>(()=>cache.get(key)?.previews??[]);
   const [interval,setIntervalValue]=useState(()=>cache.get(key)?.interval||0);
-  const [playing,setPlaying]=useState(false);
-  const [muted,setMuted]=useState(false);
   const lastDragSeek=useRef(0);
   const callbacks=useRef({onCadence,onUnauthorized,onSeek});
   callbacks.current={onCadence,onUnauthorized,onSeek};
@@ -26,12 +24,6 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
   const [drag,setDrag]=useState<number|null>(null);
   const displayed=drag??position;
   const dragRef=useRef<number|null>(null);
-  useEffect(()=>{
-    const v=video.current;if(!v)return;
-    const sync=()=>{setPlaying(!v.paused&&!v.ended);setMuted(v.muted);};
-    v.addEventListener('play',sync);v.addEventListener('pause',sync);v.addEventListener('ended',sync);v.addEventListener('volumechange',sync);
-    sync();return()=>{v.removeEventListener('play',sync);v.removeEventListener('pause',sync);v.removeEventListener('ended',sync);v.removeEventListener('volumechange',sync);};
-  },[video]);
   useEffect(()=>{
     const found=cache.get(key);
     setPreviews(found?.previews??[]);setIntervalValue(found?.interval??0);
@@ -90,14 +82,6 @@ export function FrameTimeline({video,base,preserved,duration,position,ready,save
       {Array.from({length:THUMBS},(_,i)=><div key={i} className="frame-track-cell">{previews[i]&&<img src={previews[i].url} alt="" draggable={false}/>}</div>)}
       <span className="frame-playhead" style={{left:fraction(displayed)+'%'}}/>
     </div>
-    <Group justify="space-between" gap="xs" mt={4}>
-      <Text size="xs" c="dimmed" className="frame-clock">{format(displayed)} / {format(duration)}</Text>
-      <Group gap={4} wrap="nowrap">
-        <Tooltip label={interval?'Previous frame':'Previous frame (estimated cadence)'}><ActionIcon variant="subtle" color="gray" aria-label="Previous frame" disabled={!ready||position<=0} onClick={()=>step(-1)}><IconPlayerSkipBack size={19}/></ActionIcon></Tooltip>
-        <Tooltip label={playing?'Pause':'Play'}><ActionIcon variant="subtle" color="gray" aria-label={playing?'Pause recording':'Play recording'} disabled={duration<=0} onClick={()=>{const v=video.current;if(v){if(v.paused)void v.play().catch(()=>{});else v.pause();}}}>{playing?<IconPlayerPause size={19}/>:<IconPlayerPlay size={19}/>}</ActionIcon></Tooltip>
-        <Tooltip label={interval?'Next frame':'Next frame (estimated cadence)'}><ActionIcon variant="subtle" color="gray" aria-label="Next frame" disabled={!ready||position>=duration-.001} onClick={()=>step(1)}><IconPlayerSkipForward size={19}/></ActionIcon></Tooltip>
-        <Tooltip label={muted?'Unmute':'Mute'}><ActionIcon variant="subtle" color="gray" aria-label={muted?'Unmute recording':'Mute recording'} onClick={()=>{const v=video.current;if(v){v.muted=!v.muted;setMuted(v.muted);}}}>{muted?<IconVolumeOff size={19}/>:<IconVolume size={19}/>}</ActionIcon></Tooltip>
-      </Group>
-    </Group>
+    <Text size="xs" c="dimmed" className="frame-clock" mt={4}>{format(displayed)} / {format(duration)}</Text>
   </div>;
 }
