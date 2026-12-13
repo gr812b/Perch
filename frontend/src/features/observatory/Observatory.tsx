@@ -96,7 +96,7 @@ export function Observatory(){
       {tab==='Sounds'&&<SoundsPage readOnly={guest} onUnauthorized={unauthorized} allowShare={allowShare}/>}
       {!guest&&tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare} revision={galleryRevision}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
-      <ObservationDialog readOnly={guest} canChooseCover={account==='owner'} item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare} onGalleryChanged={()=>setGalleryRevision(v=>v+1)}/>
+      <ObservationDialog readOnly={guest} canChooseCover={!guest} item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare} onGalleryChanged={()=>setGalleryRevision(v=>v+1)}/>
     </AppShell.Main>
   </AppShell>;
 }
