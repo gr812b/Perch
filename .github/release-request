@@ -1,1 +1,1 @@
-Release immediate play prompt on browser autoplay denial, preserving warm MSE and automatic playback where permitted (PR #18).
+Release PR #19: efficient filmstrip, live playback batching, recording and optional live quality selection.
