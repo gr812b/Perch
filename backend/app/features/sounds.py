@@ -70,7 +70,7 @@ def normalize(raw):
         raise ValueError("Invalid acoustic detection")
     if not isinstance(source, str) or not source or not raw["commonName"] or not raw["scientificName"]:
         raise ValueError("Missing acoustic identity")
-    models = sorted({f'{m["modelName"]} {m["modelVersion"]}' for m in raw.get("modelContributions", [])})
+    models = sorted({f'{m["modelName"]} {m["modelVersion"]}' for m in (raw.get("modelContributions") or [])})
     return (pid, source, stamp, start, end, raw["commonName"], raw["scientificName"],
             score, ", ".join(models) or "Unknown model", raw.get("clipName") or "")
 
@@ -129,11 +129,12 @@ class Sounds:
         # around the UTC watermark and deduplicate provider revisions.
         since = max(self.cutoff or 0, previous - 3600)
         first = (datetime.fromtimestamp(since, UTC) - timedelta(days=1)).date().isoformat()
+        last = (datetime.fromtimestamp(now, UTC) + timedelta(days=1)).date().isoformat()
         offset = 0
         for _ in range(100):
             if self.stop.is_set():
                 return
-            page = self.get_json("detections", start_date=first,
+            page = self.get_json("detections", start_date=first, end_date=last,
                                  source=self.source, limit=200, offset=offset, sortBy="date_asc")
             rows = page["data"]
             if not isinstance(rows, list):
