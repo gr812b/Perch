@@ -1,1 +1,1 @@
-Publish live player recovery and bounded go2rtc HLS startup retries (PR #13, d94c6484d45041df0e4133a1cd67c7d5a9b61da3). Full validation required before publication; actual lab browser playback remains to be verified.
+Publish warm live camera startup with bounded compressed keyframe cache and snapshot preview (PR #14, f97ff539ed7159bf4be73a39f8a2a6984c98f50c). Full validation required; actual startup latency remains to be verified on the lab.
