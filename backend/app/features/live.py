@@ -104,7 +104,24 @@ async def live(socket: WebSocket):
                 if not await authorized():
                     code = 1008
                     break
-                await asyncio.wait_for(socket.send_bytes(timeline.rebase(packet)), 5)
+                # Briefly coalesce complete fragments to reduce WebSocket overhead
+                # and browser append operations, without transcoding or dropping data.
+                await asyncio.sleep(0.1)
+                batch = [packet]
+                ended = False
+                while not viewer.queue.empty():
+                    following = await viewer.receive()
+                    if following is None:
+                        ended = True
+                        break
+                    batch.append(following)
+                for part in startup_batches(batch):
+                    if watcher.done():
+                        return
+                    await asyncio.wait_for(socket.send_bytes(timeline.rebase(part)), 5)
+                if ended:
+                    code = 1011
+                    break
         except WebSocketDisconnect:
             pass
         except (OSError, TimeoutError, RuntimeError, ValueError) as exc:
