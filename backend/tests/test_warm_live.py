@@ -1,0 +1,87 @@
+"""Exercise the live cache with real compressed H264 fragments over a websocket."""
+import asyncio
+import json
+import subprocess
+import time
+from types import SimpleNamespace
+
+from websockets.asyncio.server import serve
+
+from app.features.warm_live import StartupBuffer, WarmLive, boxes, fragments, video_track
+
+
+def test_warm_live_shares_keyframe_aligned_media_and_invalidates_on_disconnect(tmp_path):
+    movie = tmp_path / "live.mp4"
+    subprocess.run([
+        "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
+        "-t", "2.2", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1",
+        "-g", "10", "-sc_threshold", "0",
+        "-movflags", "+empty_moov+frag_every_frame+default_base_moof", str(movie),
+    ], check=True)
+    data = movie.read_bytes()
+    top = list(boxes(memoryview(data)))
+    first = next(start for kind, _, start, _ in top if kind == b"moof")
+    last = next(end for kind, _, _, end in reversed(top) if kind == b"mdat")
+    init = data[:first]
+    packets = list(fragments(data[first:last], video_track(init)))
+    assert [i for i, (_, sync) in enumerate(packets) if sync] == [0, 10, 20]
+
+    async def exercise():
+        first_batch = asyncio.Event()
+        advance = asyncio.Event()
+        disconnect = asyncio.Event()
+        connections = 0
+
+        async def upstream(ws):
+            nonlocal connections
+            connections += 1
+            assert json.loads(await ws.recv())["type"] == "mse"
+            await ws.send(json.dumps({"type": "mse", "value": 'video/mp4; codecs="avc1.42c00a"'}))
+            await ws.send(init)
+            # Like go2rtc's initial WriteBuffer, one message may contain many fragments.
+            await ws.send(b"".join(packet for packet, _ in packets[:13]))
+            first_batch.set()
+            await advance.wait()
+            await ws.send(packets[13][0])
+            await disconnect.wait()
+            await ws.close()
+
+        async with serve(upstream, "127.0.0.1", 0) as server:
+            port = server.sockets[0].getsockname()[1]
+            live = WarmLive(SimpleNamespace(go2rtc=f"http://127.0.0.1:{port}", camera="backyard"))
+            live.start()
+            try:
+                await asyncio.wait_for(first_batch.wait(), 5)
+                one, mime, initial, cached = await asyncio.wait_for(live.subscribe(), 5)
+                two, _, _, same = await asyncio.wait_for(live.subscribe(), 5)
+                assert initial == init and mime.startswith("video/mp4;")
+                assert cached == same == tuple(packet for packet, _ in packets[10:13])
+                assert connections == 1
+                advance.set()
+                assert await asyncio.wait_for(one.receive(), 5) == packets[13][0]
+                assert await asyncio.wait_for(two.receive(), 5) == packets[13][0]
+                disconnect.set()
+                assert await asyncio.wait_for(one.receive(), 5) is None
+                assert await asyncio.wait_for(two.receive(), 5) is None
+                assert not live.cache.snapshot(time.monotonic())
+            finally:
+                advance.set()
+                disconnect.set()
+                await live.close()
+
+    asyncio.run(exercise())
+
+
+def test_startup_buffer_expires_and_never_starts_from_dependent_frames(monkeypatch):
+    monkeypatch.setattr("app.features.warm_live.CACHE_BYTES", 8)
+    cache = StartupBuffer()
+    cache.add(b"delta", False, 1)
+    assert not cache.snapshot(1)
+    cache.add(b"key", True, 2)
+    cache.add(b"next", False, 3)
+    assert cache.snapshot(3) == (b"key", b"next")
+    assert not cache.snapshot(6)
+    cache.add(b"overflow", False, 6)
+    assert not cache.snapshot(6)
+    cache.add(b"new", True, 7)
+    assert cache.snapshot(7) == (b"new",)

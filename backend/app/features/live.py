@@ -1,18 +1,31 @@
 """Read-only, authenticated live MSE relay; never forward browser control messages."""
 import asyncio
-import json
 import logging
 import re
 import time
-from urllib.parse import parse_qs, quote, urlencode, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from websockets.asyncio.client import connect
-from websockets.exceptions import WebSocketException
 
 router = APIRouter()
-log = logging.getLogger(__name__)
+log = logging.getLogger("uvicorn.error.perch.live")
+
+
+def startup_batches(packets):
+    # Batch complete fragments for the initial burst, not steady-state live
+    # data. This avoids hundreds of browser SourceBuffer append operations.
+    batch = bytearray()
+    for packet in packets:
+        if batch and len(batch) + len(packet) > 1024**2:
+            yield bytes(batch)
+            batch.clear()
+        if len(packet) >= 1024**2:
+            yield packet
+        else:
+            batch.extend(packet)
+    if batch:
+        yield bytes(batch)
 
 
 @router.websocket("/api/live")
@@ -27,73 +40,75 @@ async def live(socket: WebSocket):
         await socket.close(code=1008)
         return
     if not state.settings.go2rtc or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", state.settings.camera):
-        log.warning("Live MSE unavailable: camera configuration")
         await socket.close(code=1011)
         return
-    # No source, codecs, URLs or control messages from the browser reach go2rtc.
     if state.live_slots.locked():
-        log.info("Live MSE busy: relay capacity reached")
         await socket.close(code=1013)
         return
     async with state.live_slots:
         await socket.accept()
-        target = state.settings.go2rtc.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-        target += "/api/ws?src=" + quote(state.settings.camera, safe="")
         watcher = asyncio.create_task(socket.receive())
+        viewer = None
+        pending = None
         code = 1000
+        started = time.monotonic()
+        recheck = started
+
+        async def receive_or_close(awaitable):
+            nonlocal pending
+            pending = asyncio.create_task(awaitable)
+            done, _ = await asyncio.wait((pending, watcher), return_when=asyncio.FIRST_COMPLETED)
+            # If both finish, consume the subscription result so it can be
+            # released in finally; a subsequent send observes disconnection.
+            if pending in done:
+                return pending.result()
+            raise WebSocketDisconnect()
+
+        async def authorized():
+            nonlocal recheck
+            if time.monotonic() >= recheck:
+                recheck = time.monotonic() + 10
+                return await asyncio.to_thread(state.auth.logged_in, socket)
+            return True
+
         try:
-            async with connect(target, open_timeout=5, close_timeout=2,
-                               max_size=8*1024**2, max_queue=4, proxy=None) as source:
-                await source.send(json.dumps({"type": "mse", "value": "avc1.640033,avc1.64002A,avc1.640029,mp4a.40.2"}))
-                negotiated = False
-                loop = asyncio.get_running_loop()
-                recheck = loop.time() + 10
-                while True:
-                    incoming = asyncio.create_task(source.recv())
-                    try:
-                        done, _ = await asyncio.wait((incoming, watcher), timeout=20,
-                                                     return_when=asyncio.FIRST_COMPLETED)
-                        if watcher in done:
-                            break
-                        if incoming not in done:
-                            log.warning("Live MSE upstream receive timeout")
-                            code = 1011
-                            break
-                        message = incoming.result()
-                    finally:
-                        if not incoming.done():
-                            incoming.cancel()
-                            await asyncio.gather(incoming, return_exceptions=True)
-                    if loop.time() >= recheck:
-                        if not await asyncio.to_thread(state.auth.logged_in, socket):
-                            code = 1008
-                            break
-                        recheck = loop.time() + 10
-                    if isinstance(message, str):
-                        obj = json.loads(message)
-                        mime = obj.get("value", "")
-                        if (not negotiated and obj.get("type") == "mse" and isinstance(mime, str)
-                                and mime.startswith("video/mp4;") and len(mime) <= 256):
-                            await asyncio.wait_for(socket.send_json({"type": "mse", "value": mime}), 10)
-                            negotiated = True
-                            log.info("Live MSE negotiated")
-                        else:
-                            log.warning("Live MSE unexpected upstream control message")
-                            code = 1011
-                            break
-                    elif negotiated:
-                        await asyncio.wait_for(socket.send_bytes(message), 10)
-                    else:
-                        code = 1011
-                        break
-        except (OSError, WebSocketException, TimeoutError, ValueError, WebSocketDisconnect) as exc:
+            viewer, mime, init, packets = await receive_or_close(state.warm_live.subscribe())
+            if not await authorized():
+                code = 1008
+                return
+            await asyncio.wait_for(socket.send_json({"type": "mse", "value": mime}), 5)
+            await asyncio.wait_for(socket.send_bytes(init), 5)
+            log.info("Live MSE subscriber warm start: %.0fms, %s cached fragments",
+                     (time.monotonic() - started) * 1000, len(packets))
+            for batch in startup_batches(packets):
+                if watcher.done() or not await authorized():
+                    code = 1008 if not watcher.done() else 1000
+                    return
+                await asyncio.wait_for(socket.send_bytes(batch), 5)
+            del packets
+            log.info("Live MSE initial burst sent: %.0fms", (time.monotonic() - started) * 1000)
+            while True:
+                packet = await receive_or_close(asyncio.wait_for(viewer.receive(), 10))
+                if packet is None:
+                    code = 1011
+                    break
+                if not await authorized():
+                    code = 1008
+                    break
+                await asyncio.wait_for(socket.send_bytes(packet), 5)
+        except WebSocketDisconnect:
+            pass
+        except (OSError, TimeoutError, RuntimeError) as exc:
             log.warning("Live MSE relay failed: %s", type(exc).__name__)
             code = 1011
         finally:
-            log.info("Live MSE relay closed: %s", code)
-            if not watcher.done():
-                watcher.cancel()
-                await asyncio.gather(watcher, return_exceptions=True)
+            if viewer is not None:
+                state.warm_live.unsubscribe(viewer)
+            for task in (pending, watcher):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(*(task for task in (pending, watcher) if task is not None),
+                                 return_exceptions=True)
             try:
                 await socket.close(code=code)
             except (RuntimeError, WebSocketDisconnect, OSError):

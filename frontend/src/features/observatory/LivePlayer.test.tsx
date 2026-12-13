@@ -17,7 +17,11 @@ test('native HLS recovers from a failed session without declaring the camera off
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-  render(<MantineProvider><LivePlayer/></MantineProvider>);
+  const {container} = render(<MantineProvider><LivePlayer/></MantineProvider>);
+  const preview = container.querySelector<HTMLImageElement>('.live-preview img')!;
+  expect(preview.getAttribute('src')).toBe('/api/preview?attempt=0');
+  fireEvent.load(preview);
+  expect(screen.getByText('Camera snapshot')).toBeTruthy();
   const video = screen.getByLabelText('Live camera video') as HTMLVideoElement;
   expect(video.getAttribute('src')).toBe('/api/live-hls/stream.m3u8');
   fireEvent.error(video);
@@ -28,4 +32,5 @@ test('native HLS recovers from a failed session without declaring the camera off
   fireEvent.playing(video);
   expect(screen.getByRole('status').textContent).toContain('Live');
   expect(screen.queryByText('Retry now')).toBeNull();
+  expect(container.querySelector('.live-preview')).toBeNull();
 });

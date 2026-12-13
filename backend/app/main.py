@@ -13,6 +13,7 @@ from app.features.observation_store import Store
 from app.features.owner_auth import Auth
 from app.features.sounds import Sounds
 from app.features.sounds import router as sounds_router
+from app.features.warm_live import WarmLive
 
 
 @asynccontextmanager
@@ -25,6 +26,8 @@ async def lifespan(app):
     app.state.upstream = upstream
     app.state.auth = Auth(store, settings)
     app.state.live_slots = asyncio.Semaphore(4)
+    app.state.warm_live = WarmLive(settings)
+    app.state.warm_live.start()
     app.state.sync = Sync(store, settings, upstream)
     app.state.sounds = Sounds(store, settings)
     app.state.sounds.start()
@@ -32,6 +35,7 @@ async def lifespan(app):
     try:
         yield
     finally:
+        await app.state.warm_live.close()
         app.state.sounds.close()
         app.state.sync.close()
 
