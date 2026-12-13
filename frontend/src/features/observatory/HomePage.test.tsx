@@ -23,6 +23,10 @@ test('range changes fetch real summaries; changing layout preserves the camera n
   expect(screen.getByLabelText('Live camera video')).toBe(video);
   expect(video.closest('.home-layout-gallery')).toBeTruthy();
   expect(get).toHaveBeenCalledTimes(2);
+  rerender(<MantineProvider><HomePage {...props} layout="gallery" suspendLive/></MantineProvider>);
+  expect(screen.queryByLabelText('Live camera video')).toBeNull();
+  rerender(<MantineProvider><HomePage {...props} layout="gallery"/></MantineProvider>);
+  expect(screen.getByLabelText('Live camera video')).toBeTruthy();
 });
 
 test('local Today begins at midnight and week is a rolling seven days', () => {
