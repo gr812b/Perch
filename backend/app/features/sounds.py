@@ -1,6 +1,5 @@
 """Independent acoustic journal backed by a replaceable BirdNET-Go provider."""
 import hashlib
-import json
 import logging
 import math
 import os
@@ -130,12 +129,11 @@ class Sounds:
         # around the UTC watermark and deduplicate provider revisions.
         since = max(self.cutoff or 0, previous - 3600)
         first = (datetime.fromtimestamp(since, UTC) - timedelta(days=1)).date().isoformat()
-        last = (datetime.fromtimestamp(now, UTC) + timedelta(days=1)).date().isoformat()
         offset = 0
         for _ in range(100):
             if self.stop.is_set():
                 return
-            page = self.get_json("detections", start_date=first, end_date=last,
+            page = self.get_json("detections", start_date=first,
                                  source=self.source, limit=200, offset=offset, sortBy="date_asc")
             rows = page["data"]
             if not isinstance(rows, list):
