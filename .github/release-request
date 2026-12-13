@@ -1,1 +1,1 @@
-Release ready-media autoplay recovery for iPhone live video (PR #17).
+Release immediate play prompt on browser autoplay denial, preserving warm MSE and automatic playback where permitted (PR #18).
