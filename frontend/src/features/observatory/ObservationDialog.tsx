@@ -32,7 +32,8 @@ function jpeg(video: HTMLVideoElement,maxWidth:number,maxLength:number) {
 function capture(video:HTMLVideoElement):Candidate {
   return {offset:video.currentTime,jpeg:jpeg(video,1600,800000),thumbnail:jpeg(video,320,90000),full:jpeg(video,8192,5500000)};
 }
-function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,onGalleryChanged}:{
+function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,onGalleryChanged,readOnly,canChooseCover}:{
+  readOnly:boolean;canChooseCover:boolean;
   item:Observation;onChanged:(item:Observation)=>void;onClose:()=>void;onUnauthorized:()=>void;allowShare:boolean;onGalleryChanged:()=>void;
 }){
   const [retry,setRetry]=useState(0);
@@ -84,10 +85,11 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const photoDisabled=useClip?!ready||buffering||quality!=='original':photoError;
   useEffect(()=>{setPhotoError(false);},[photoSrc]);
   useEffect(()=>{
+    if(readOnly)return;
     let active=true;
     void Promise.resolve(api.GET('/api/gallery',{params:{query:{observation_id:item.id,limit:100}}})).then(r=>{if(active&&r?.data)setGallery(r.data.items);}).catch(()=>{});
     return()=>{active=false;};
-  },[item.id]);
+  },[item.id,readOnly]);
   useRecordingSource(video,base,hasClip,playbackPreserved,retry,()=>{
     setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);
   },onUnauthorized,quality);
@@ -197,10 +199,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   }
   return <Stack gap="sm">
     <Group align="center" wrap="nowrap" gap="sm">
-      <Tooltip label={item.favorite?'Remove favorite':'Favorite'}><ActionIcon size="xl" variant="subtle" color={item.favorite?'yellow':'gray'} disabled={busy} aria-label={item.favorite?'Remove favorite':'Favorite'} onClick={()=>void action('edit',{favorite:!item.favorite})}><IconStar size={25} fill={item.favorite?'currentColor':'none'} stroke={1.7}/></ActionIcon></Tooltip>
+      {!readOnly&&<Tooltip label={item.favorite?'Remove favorite':'Favorite'}><ActionIcon size="xl" variant="subtle" color={item.favorite?'yellow':'gray'} disabled={busy} aria-label={item.favorite?'Remove favorite':'Favorite'} onClick={()=>void action('edit',{favorite:!item.favorite})}><IconStar size={25} fill={item.favorite?'currentColor':'none'} stroke={1.7}/></ActionIcon></Tooltip>}
       <div className="dialog-heading">
         {editing?<form onSubmit={async e=>{e.preventDefault();if(await action('edit',{title:title.trim()||null}))setEditing(false);}}><Group gap={5} wrap="nowrap"><TextInput aria-label="Observation title" value={title} placeholder={item.species??'Unknown bird'} maxLength={160} onChange={e=>setTitle(e.currentTarget.value)} autoFocus style={{flex:1}}/><ActionIcon type="submit" disabled={busy} aria-label="Save title" variant="light"><IconCheck size={18}/></ActionIcon><ActionIcon variant="subtle" color="gray" aria-label="Cancel title edit" onClick={()=>{setTitle(item.title??'');setEditing(false);}}><IconX size={17}/></ActionIcon></Group></form>
-        :<Group gap={6} wrap="nowrap"><Title order={2} size="h3" style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{observationTitle(item)}</Title><Tooltip label="Edit title"><ActionIcon variant="subtle" color="gray" aria-label="Edit title" onClick={()=>setEditing(true)}><IconPencil size={17}/></ActionIcon></Tooltip></Group>}
+        :<Group gap={6} wrap="nowrap"><Title order={2} size="h3" style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",minWidth:0}}>{observationTitle(item)}</Title>{!readOnly&&<Tooltip label="Edit title"><ActionIcon variant="subtle" color="gray" aria-label="Edit title" onClick={()=>setEditing(true)}><IconPencil size={17}/></ActionIcon></Tooltip>}</Group>}
         <Text size="xs" c="dimmed">{observationDate(item.observed_at)}{durationLabel(item)!=='—'?' · '+durationLabel(item):''}{item.title?' · '+(item.species??'Unknown bird'):''}</Text>
       </div>
       <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Close observation" onClick={onClose}><IconX size={21}/></ActionIcon>
@@ -227,7 +229,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     {useClip&&<FrameTimeline video={video} base={base} preserved={playbackPreserved} duration={duration} position={playhead} ready={ready&&!buffering} saved={savedFrames} cover={item.photo_source===frameSource?item.photo_offset??undefined:undefined} onSeek={seekTo} onCadence={setCadence} onUnauthorized={onUnauthorized}/>}
     {useClip&&quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}
     {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">{quality==='original'?'Recording unavailable.':'Quality copy unavailable or still being prepared. Retry or switch to Original.'}</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
-    <Group justify="space-between" align="center" gap="xs" className="observation-actions">
+    {!readOnly&&<><Group justify="space-between" align="center" gap="xs" className="observation-actions">
       <Button size="sm" variant={saved?'light':'filled'} color={saved?'pink':'teal'} leftSection={<IconHeart size={17} fill={saved?'currentColor':'none'}/>}
         disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':useClip?'Save frame':'Save photo'}</Button>
       <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} hideFullscreen={useClip} fullscreenDisabled={photoError} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
@@ -239,10 +241,11 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     {gallery.length>0&&<div className="saved-frame-strip" aria-label="Saved photographs">
       {gallery.map(p=><button type="button" key={p.id} className={'saved-frame-tile'+(saved?.id===p.id?' selected':'')} title={p.clip_offset==null?'Saved photograph':'Saved at '+p.clip_offset.toFixed(2)+'s'} onClick={()=>{if(useClip&&p.clip_offset!=null&&p.source_key.startsWith(frameSource+':'))seekTo(p.clip_offset);else window.open('/api/gallery/'+p.id+'/image','_blank','noopener,noreferrer');}}><img src={'/api/gallery/'+p.id+'/image?thumbnail=true'} alt={p.clip_offset==null?'Saved photograph':'Saved frame at '+p.clip_offset.toFixed(2)+' seconds'}/><IconHeart size={13} fill="currentColor"/></button>)}
     </div>}
+    </>}
     <Group gap="xs" className="observation-secondary-actions">
-      {useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit||quality!=='original'} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
+      {!readOnly&&canChooseCover&&useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit||quality!=='original'} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
       {hasClip&&!clipError&&<Button size="xs" variant="subtle" color="gray" onClick={toggleStill}>{showStill?'Back to video':'Original photo'}</Button>}
-      {hasClip&&<Menu position="bottom-end" withinPortal={false}><Menu.Target><ActionIcon variant="subtle" color="gray" aria-label="Video options" ml="auto"><IconDots size={19}/></ActionIcon></Menu.Target><Menu.Dropdown>
+      {!readOnly&&hasClip&&<Menu position="bottom-end" withinPortal={false}><Menu.Target><ActionIcon variant="subtle" color="gray" aria-label="Video options" ml="auto"><IconDots size={19}/></ActionIcon></Menu.Target><Menu.Dropdown>
         <Menu.Item leftSection={<IconDownload size={16}/>} onClick={()=>void exportCurrent(false,true)}>Download video</Menu.Item>
         {allowShare&&<Menu.Item leftSection={<IconShare2 size={16}/>} disabled={mediaBusy} onClick={()=>void exportCurrent(true,true)}>Share video</Menu.Item>}
       </Menu.Dropdown></Menu>}
@@ -252,7 +255,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       <Text size="sm" fw={500}>Seek to the frame you want as the cover.</Text>
       <Group gap="xs"><Button size="xs" variant="default" onClick={()=>setCoverEdit(false)}>Cancel</Button><Button size="xs" disabled={photoDisabled} loading={busy} onClick={()=>void saveCover()}>Save cover</Button></Group>
     </Group>}
-    <Textarea label="Notes" placeholder="Add a note..." value={note} maxLength={4000} onChange={e=>setNote(e.currentTarget.value)} autosize minRows={2}/>
+    {!readOnly&&<><Textarea label="Notes" placeholder="Add a note..." value={note} maxLength={4000} onChange={e=>setNote(e.currentTarget.value)} autosize minRows={2}/>
     {note!==item.note&&<Group justify="end"><Button size="xs" loading={busy} onClick={()=>void action('edit',{note})}>Save note</Button></Group>}
     <Button size="compact-sm" variant="subtle" color="gray" onClick={()=>setAdvanced(v=>!v)} style={{alignSelf:'flex-start'}}>{advanced?'Hide detection details':'Detection details'}</Button>
     <Collapse in={advanced}><Stack gap="xs">
@@ -265,14 +268,15 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       <TextInput label="Correct species" value={species} maxLength={160} onChange={e=>setSpecies(e.currentTarget.value)}/>
       <Group><Button variant="default" size="xs" disabled={busy} onClick={()=>void action('edit',{species:species.trim()||null})}>Save correction</Button>{item.corrected&&<Button variant="subtle" size="xs" disabled={busy} onClick={async()=>{if(await action('edit',{reset_species:true}))setSpecies(item.provider_species??'');}}>Use provider result</Button>}</Group>
       <a href={base+'/frame'} target="_blank" rel="noreferrer">Original recording frame</a>
-    </Stack></Collapse>
+    </Stack></Collapse></>}
   </Stack>;
 }
 
-export function ObservationDialog({item,onClose,onChanged,onUnauthorized,allowShare=true,onGalleryChanged=()=>{}}:{
+export function ObservationDialog({item,onClose,onChanged,onUnauthorized,allowShare=true,onGalleryChanged=()=>{},readOnly=false,canChooseCover=true}:{
+  readOnly?:boolean;canChooseCover?:boolean;
   item:Observation|undefined;onClose:()=>void;onChanged:(item:Observation)=>void;onUnauthorized:()=>void;allowShare?:boolean;onGalleryChanged?:()=>void;
 }){
   return <Modal opened={!!item} onClose={onClose} withCloseButton={false} title="Observation" classNames={{header:'observation-dialog-header',content:'observation-dialog-content'}} size="min(860px, 96vw)" radius="md" centered padding="lg" styles={{body:{padding:"var(--mantine-spacing-lg)"}}} transitionProps={{duration:100}}>
-    {item&&<ObservationContent key={item.id} item={item} onClose={onClose} onChanged={onChanged} onUnauthorized={onUnauthorized} allowShare={allowShare} onGalleryChanged={onGalleryChanged}/>}
+    {item&&<ObservationContent readOnly={readOnly} canChooseCover={canChooseCover} key={item.id} item={item} onClose={onClose} onChanged={onChanged} onUnauthorized={onUnauthorized} allowShare={allowShare} onGalleryChanged={onGalleryChanged}/>}
   </Modal>;
 }
