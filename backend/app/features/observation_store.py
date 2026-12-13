@@ -179,6 +179,12 @@ class Store:
                     favorite INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', title TEXT,
                     PRIMARY KEY(account, observation_id)
                 );
+                CREATE TABLE IF NOT EXISTS personal_covers (
+                    account TEXT NOT NULL, observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    clip_offset REAL NOT NULL, selected_at REAL NOT NULL, digest TEXT NOT NULL,
+                    data BLOB NOT NULL, thumbnail BLOB NOT NULL, source TEXT,
+                    PRIMARY KEY(account, observation_id)
+                );
                 CREATE TABLE IF NOT EXISTS personal_sounds (
                     account TEXT NOT NULL, sound_id INTEGER NOT NULL REFERENCES sounds(id),
                     favorite INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(account, sound_id)
@@ -265,11 +271,14 @@ class Store:
             "SELECT favorite,note,title FROM personal_observations WHERE account=? AND observation_id=?",
             (account, item.id),
         ).fetchone()
+        cover = db.execute("SELECT digest,clip_offset,source FROM personal_covers WHERE account=? AND observation_id=?", (account, item.id)).fetchone() if account != "guest" else None
         return item.model_copy(update={
             "favorite": bool(personal["favorite"]) if personal and account != "guest" else False,
             "note": personal["note"] if personal and account != "guest" else "",
             "title": personal["title"] if personal and account != "guest" else None,
-            "photo_version": None, "photo_offset": None, "photo_source": None,
+            "photo_version": cover["digest"] if cover else None,
+            "photo_offset": cover["clip_offset"] if cover else None,
+            "photo_source": cover["source"] if cover else None,
         })
 
     @staticmethod
@@ -413,13 +422,16 @@ class Store:
                     "preserved_frame": dict(frame) if frame else None,
                     "preserved_clip": dict(clip) if clip else None}
 
-    def chosen_photo(self, oid, thumbnail=False):
+    def chosen_photo(self, oid, thumbnail=False, account="owner"):
         with self.connect() as db:
             column = "thumbnail" if thumbnail else "data"
-            row = db.execute(f"SELECT {column} FROM chosen_photos WHERE observation_id=?", (oid,)).fetchone()
+            if account == "owner":
+                row = db.execute(f"SELECT {column} FROM chosen_photos WHERE observation_id=?", (oid,)).fetchone()
+            else:
+                row = db.execute(f"SELECT {column} FROM personal_covers WHERE observation_id=? AND account=?", (oid, account)).fetchone()
             return bytes(row[0]) if row else None
 
-    def choose_photo(self, site, oid, offset, data, thumbnail, budget, source=None):
+    def choose_photo(self, site, oid, offset, data, thumbnail, budget, source=None, account="owner"):
         digest = hashlib.sha256(data).hexdigest()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -427,10 +439,19 @@ class Store:
                               (site, oid)).fetchone():
                 raise LookupError("Observation not found")
             used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
-            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos WHERE observation_id!=?", (oid,)).fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos WHERE observation_id!=? OR ?!=\'owner\'", (oid, account)).fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM personal_covers WHERE observation_id!=? OR account!=?", (oid, account)).fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM gallery_photos").fetchone()[0]
             if used + len(data) + len(thumbnail) > budget:
                 raise ValueError("Photo storage budget reached")
+            if account != "owner":
+                db.execute("""
+                    INSERT INTO personal_covers VALUES (?,?,?,?,?,?,?,?)
+                    ON CONFLICT(account,observation_id) DO UPDATE SET clip_offset=excluded.clip_offset,
+                        selected_at=excluded.selected_at,digest=excluded.digest,data=excluded.data,
+                        thumbnail=excluded.thumbnail,source=excluded.source
+                """, (account, oid, offset, time.time(), digest, data, thumbnail, source))
+                return
             db.execute("""
                 INSERT INTO chosen_photos VALUES (?,?,?,?,?,?)
                 ON CONFLICT(observation_id) DO UPDATE SET clip_offset=excluded.clip_offset,
@@ -476,7 +497,7 @@ class Store:
                 pid = existing[0]
             else:
                 used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
-                for table in ("chosen_photos", "gallery_photos"):
+                for table in ("chosen_photos", "gallery_photos", "personal_covers"):
                     used += db.execute(f"SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM {table}").fetchone()[0]
                 if used + len(data) + len(thumbnail) > budget:
                     raise ValueError("Photo storage budget reached")
@@ -542,6 +563,7 @@ class Store:
             used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM gallery_photos").fetchone()[0]
+            used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM personal_covers").fetchone()[0]
             if used + len(data) > budget:
                 raise ValueError("Frame preservation budget reached")
             db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",
