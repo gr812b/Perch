@@ -1,0 +1,39 @@
+# Separate offline research stack; not part of the gift deployment.
+name: perch-research
+services:
+  simulator:
+    image: bluenviron/mediamtx:1.22.1
+    restart: "no"
+    environment:
+      MTX_RTSPTRANSPORTS: tcp
+    networks: [default]
+
+  analysis:
+    image: ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER}/${GHCR_REPO:?Set GHCR_REPO}-analysis:${PERCH_RESEARCH_TAG:-sha-eca59a3b1aaa28e246b3953bd25b85bd07306181}
+    restart: "no"
+    init: true
+    user: "${PERCH_UID:-1000}:${PERCH_GID:-1000}"
+    cpus: "${PERCH_CPUS:-2.0}"
+    mem_limit: ${PERCH_MEMORY:-5g}
+    shm_size: 256m
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      PERCH_THREADS: ${PERCH_THREADS:-2}
+      PERCH_FPS: ${PERCH_FPS:-2}
+      PERCH_DEMO_SECONDS: ${PERCH_DEMO_SECONDS:-15}
+      PERCH_MODEL: ${PERCH_MODEL:-yolov8n.pt}
+      PERCH_SIM_URL: rtsp://simulator:8554/camera
+      OMP_NUM_THREADS: ${PERCH_THREADS:-2}
+      MKL_NUM_THREADS: ${PERCH_THREADS:-2}
+      OPENBLAS_NUM_THREADS: ${PERCH_THREADS:-2}
+    volumes:
+      - type: bind
+        source: ${PERCH_DATA_DIR:-../../data/perch}
+        target: /data
+        bind:
+          create_host_path: false
+    depends_on:
+      - simulator
+    networks: [default]
+

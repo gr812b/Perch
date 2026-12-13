@@ -55,16 +55,20 @@ jobs:
       - name: Validate both Compose modes
         if: inputs.scope == 'full'
         run: |
-          docker compose --env-file .env.example -f docker-compose.yaml --profile test config --quiet
+          docker compose --env-file .env.example -f docker-compose.yaml config --quiet
+          docker compose --env-file .env.example -f compose.research.yaml config --quiet
           docker compose -f compose.dev.yaml config --quiet
       - name: Prohibit source builds in production
         if: inputs.scope == 'full'
         run: |
-          docker compose --env-file .env.example -f docker-compose.yaml --profile test config --format json > /tmp/prod.json
+          docker compose --env-file .env.example -f docker-compose.yaml config --format json > /tmp/prod.json
+          docker compose --env-file .env.example -f compose.research.yaml config --format json > /tmp/research.json
           python - <<'PYTEST'
           import json
           services = json.load(open('/tmp/prod.json'))['services']
           assert all('build' not in item for item in services.values())
-          assert {'api', 'web', 'analysis', 'simulator'} <= set(services)
-          assert not services['analysis'].get('ports') and not services['simulator'].get('ports')
+          assert set(services) == {'api', 'web'}
+          research = json.load(open('/tmp/research.json'))['services']
+          assert set(research) == {'analysis', 'simulator'}
+          assert all('build' not in item and not item.get('ports') for item in research.values())
           PYTEST

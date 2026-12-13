@@ -1,0 +1,29 @@
+# Standalone continuous acoustic provider. Reuse the existing downloaded model and settings.
+# BIRDNET_IMAGE must be the tested running ghcr.io/tphakala/birdnet-go@sha256:... digest.
+services:
+  birdnet-go:
+    image: ${BIRDNET_IMAGE:?Pin the tested BirdNET-Go image digest}
+    container_name: birdnet-go
+    restart: unless-stopped
+    cpus: "2"
+    mem_limit: 5g
+    ports:
+      - "127.0.0.1:9860:8080"
+    environment:
+      TZ: America/Toronto
+      BIRDNET_UID: ${PERCH_UID:-1000}
+      BIRDNET_GID: ${PERCH_GID:-1000}
+    volumes:
+      - ${BIRDNET_DATA_DIR:-../../data/birdnet-go}/config:/config
+      - ${BIRDNET_DATA_DIR:-../../data/birdnet-go}/data:/data
+    networks: [recorder]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  recorder:
+    external: true
+    name: ${PERCH_RECORDER_NETWORK:-perch-frigate_default}

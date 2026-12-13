@@ -219,6 +219,9 @@ def test_v1_migration_preserves_original_evidence_and_backup(tmp_path):
     store.preserve(oid, 100, "image/jpeg", b"original", 1000)
     # Reconstruct the actual v1 shape, then exercise the real startup migration.
     with store.connect() as db:
+        db.execute("DROP TABLE sound_annotations")
+        db.execute("DROP TABLE sound_revisions")
+        db.execute("DROP TABLE sounds")
         db.execute("DROP TABLE gallery_photos")
         db.execute("DROP TABLE chosen_photos")
         db.execute("ALTER TABLE observations DROP COLUMN title")
@@ -246,6 +249,9 @@ def test_v2_gallery_migration_and_budget(tmp_path):
                                observed_at=100), {"original": True})
     store.choose_photo("lab", oid, 1.5, b"cover", b"thumb", 100)
     with store.connect() as db:
+        db.execute("DROP TABLE sound_annotations")
+        db.execute("DROP TABLE sound_revisions")
+        db.execute("DROP TABLE sounds")
         db.execute("DROP TABLE gallery_photos")
         db.execute("PRAGMA user_version=2")
     migrated = Store(path)

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
-import { IconHome, IconPhoto, IconChartBar, IconLogout, IconHeart } from '@tabler/icons-react';
+import { IconHome, IconPhoto, IconChartBar, IconLogout, IconHeart, IconMusic } from '@tabler/icons-react';
+import { SoundsPage } from './SoundsPage';
 import { GalleryPage } from './GalleryPage';
 import { HomePage } from './HomePage';
 import { ObservationsPage } from './ObservationsPage';
@@ -17,7 +18,7 @@ export function Observatory(){
   const [password,setPassword]=useState('');
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
-  const [tab,setTab]=useState<'Today'|'Journal'|'Explore'|'Gallery'>('Today');
+  const [tab,setTab]=useState<'Today'|'Journal'|'Explore'|'Gallery'|'Sounds'>('Today');
   const [navOpen,setNavOpen]=useState(false);
   const [revision,setRevision]=useState(0);
   const [galleryRevision,setGalleryRevision]=useState(0);
@@ -71,7 +72,7 @@ export function Observatory(){
     {session==='loading'?<p>Checking connection…</p>:session==='unconfigured'?<p>The owner has not configured access yet.</p>:session==='error'?<><p>Unable to connect.</p><button onClick={()=>void checkSession()}>Retry</button></>:<form onSubmit={login}><label>Owner password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy}>Sign in</button></form>}
     {error&&<p role="alert" className="error">{error}</p>}
   </main>;
-  const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Gallery',label:'Gallery',icon:IconHeart},{tab:'Explore',label:'Statistics',icon:IconChartBar}] as const;
+  const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Sounds',label:'Sounds',icon:IconMusic},{tab:'Gallery',label:'Gallery',icon:IconHeart},{tab:'Explore',label:'Statistics',icon:IconChartBar}] as const;
   return <AppShell navbar={{width:224,breakpoint:'sm',collapsed:{mobile:!navOpen}}} header={{height:{base:52,sm:0}}} padding={{base:'md',md:'xl'}} className="observatory-app">
     <AppShell.Header hiddenFrom="sm"><Group h="100%" px="md"><Burger opened={navOpen} onClick={()=>setNavOpen(v=>!v)} size="sm" aria-label="Toggle navigation"/><Text fw={650}>Perch</Text></Group></AppShell.Header>
     <AppShell.Navbar p="md" className="perch-sidebar">
@@ -84,6 +85,7 @@ export function Observatory(){
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
       {tab==='Today'&&<HomePage layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Journal'&&<ObservationsPage initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
+      {tab==='Sounds'&&<SoundsPage onUnauthorized={unauthorized} allowShare={allowShare}/>}
       {tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare} revision={galleryRevision}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
       <ObservationDialog item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare} onGalleryChanged={()=>setGalleryRevision(v=>v+1)}/>
