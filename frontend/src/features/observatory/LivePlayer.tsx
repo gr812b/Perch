@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Group, Select, Text, Title } from '@mantine/core';
+import { Button, Group, Text, Title } from '@mantine/core';
 
 import { api } from '../../api/client';
+import { PlayerControls } from './PlayerControls';
+import { expandMedia } from './MediaToolbar';
 
 type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -19,6 +21,8 @@ export function selectLiveMediaSource(standard?: typeof MediaSource, managed?: t
 /** Receive-only fMP4 player. Never sends source URLs or recorder commands. */
 export function LivePlayer() {
   const ref = useRef<HTMLVideoElement>(null);
+  const stage=useRef<HTMLDivElement>(null);
+  const [expanded,setExpanded]=useState(false);
   const failures = useRef(0);
   const previewStarted = useRef(performance.now());
   const [previewReady, setPreviewReady] = useState(false);
@@ -262,7 +266,6 @@ export function LivePlayer() {
     <Group justify="space-between" mb="sm" wrap="nowrap">
       <Title order={3} size="h4">Camera</Title>
       <Group gap="xs">
-        <Select size="xs" w={125} aria-label="Live quality" allowDeselect={false} value={quality} onChange={next=>{if(next&&next!==quality){failures.current=0;setFallback(false);setQuality(next);}}} data={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}/>
         <Text size="xs" c={connection === 'live' ? 'red.4' : 'dimmed'} role="status" className="camera-status">
           <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
           {connection === 'live' ? 'Live' : needsPlay ? 'Tap to play' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
@@ -271,14 +274,17 @@ export function LivePlayer() {
         {connection === 'reconnecting' && <Button size="compact-xs" variant="subtle" onClick={() => {failures.current = 0;setFallback(false);retry(x => x + 1);}}>Retry now</Button>}
       </Group>
     </Group>
-    <div className="live-stage">
-      <video className="live-frame" ref={ref} controls autoPlay muted playsInline aria-label="Live camera video" />
+    <div ref={stage} className={"live-stage"+(expanded?" media-expanded":"")}>
+      <video className="live-frame" ref={ref} autoPlay muted playsInline aria-label="Live camera video" />
       {connection !== 'live' && <div className="live-preview" aria-hidden="true">
         <img src={'/api/preview?attempt=' + attempt} alt="" className={previewReady ? 'is-ready' : ''}
           onLoad={() => { setPreviewReady(true); console.info('Perch camera preview:', Math.round(performance.now() - previewStarted.current), 'ms'); }}
           onError={() => setPreviewReady(false)}/>
         {previewReady && <span>Camera snapshot</span>}
       </div>}
+      <PlayerControls live video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
+        onQuality={next=>{if(next!==quality){failures.current=0;setFallback(false);setQuality(next);}}}
+        onFullscreen={()=>{void expandMedia(stage.current).then(done=>{if(!done)setExpanded(v=>!v);});}}/>
     </div>
   </div>;
 }
