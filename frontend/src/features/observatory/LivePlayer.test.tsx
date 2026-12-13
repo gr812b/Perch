@@ -65,3 +65,21 @@ test('managed MSE attaches to srcObject with remote playback disabled and cleans
   expect(video.srcObject).toBeNull();
   expect(video.disableRemotePlayback).toBe(false);
 });
+
+
+test('blocked autoplay offers an explicit play action instead of reconnecting forever', async () => {
+  vi.stubGlobal('MediaSource', undefined);
+  vi.stubGlobal('ManagedMediaSource', undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'canPlayType').mockReturnValue('maybe');
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play')
+    .mockRejectedValueOnce(new DOMException('Autoplay blocked', 'NotAllowedError'))
+    .mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  render(<MantineProvider><LivePlayer/></MantineProvider>);
+  const button = await screen.findByRole('button', {name: 'Play video'});
+  fireEvent.click(button);
+  expect(play).toHaveBeenCalledTimes(2);
+  fireEvent.playing(screen.getByLabelText('Live camera video'));
+  expect(screen.queryByRole('button', {name: 'Play video'})).toBeNull();
+});
