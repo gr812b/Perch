@@ -231,7 +231,7 @@ export function LivePlayer() {
       <Group gap="xs">
         <Text size="xs" c={connection === 'live' ? 'red.4' : 'dimmed'} role="status" className="camera-status">
           <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
-          {connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
+          {connection === 'live' ? 'Live' : needsPlay ? 'Tap to play' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
         </Text>
         {needsPlay && <Button size="compact-xs" variant="light" onClick={() => {void ref.current?.play().catch(() => {});}}>Play video</Button>}
         {connection === 'reconnecting' && <Button size="compact-xs" variant="subtle" onClick={() => {failures.current = 0;setFallback(false);retry(x => x + 1);}}>Retry now</Button>}
