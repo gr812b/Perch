@@ -227,7 +227,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     </div>
     {clipError&&quality!=='original'&&<Button size="xs" variant="light" onClick={()=>changeQuality('original')}>Switch to original quality</Button>}
     {useClip&&<FrameTimeline video={video} base={base} preserved={playbackPreserved} duration={duration} position={playhead} ready={ready&&!buffering} saved={savedFrames} cover={item.photo_source===frameSource?item.photo_offset??undefined:undefined} onSeek={seekTo} onCadence={setCadence} onUnauthorized={onUnauthorized}/>}
-    {useClip&&quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}
+    {!readOnly&&useClip&&quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}
     {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">{quality==='original'?'Recording unavailable.':'Quality copy unavailable or still being prepared. Retry or switch to Original.'}</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
     {!readOnly&&<><Group justify="space-between" align="center" gap="xs" className="observation-actions">
       <Button size="sm" variant={saved?'light':'filled'} color={saved?'pink':'teal'} leftSection={<IconHeart size={17} fill={saved?'currentColor':'none'}/>}
@@ -242,6 +242,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       {gallery.map(p=><button type="button" key={p.id} className={'saved-frame-tile'+(saved?.id===p.id?' selected':'')} title={p.clip_offset==null?'Saved photograph':'Saved at '+p.clip_offset.toFixed(2)+'s'} onClick={()=>{if(useClip&&p.clip_offset!=null&&p.source_key.startsWith(frameSource+':'))seekTo(p.clip_offset);else window.open('/api/gallery/'+p.id+'/image','_blank','noopener,noreferrer');}}><img src={'/api/gallery/'+p.id+'/image?thumbnail=true'} alt={p.clip_offset==null?'Saved photograph':'Saved frame at '+p.clip_offset.toFixed(2)+' seconds'}/><IconHeart size={13} fill="currentColor"/></button>)}
     </div>}
     </>}
+    {readOnly&&!useClip&&!photoError&&<Button size="xs" variant="subtle" onClick={()=>void fullscreen()}>Fullscreen photo</Button>}
     <Group gap="xs" className="observation-secondary-actions">
       {!readOnly&&canChooseCover&&useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit||quality!=='original'} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
       {hasClip&&!clipError&&<Button size="xs" variant="subtle" color="gray" onClick={toggleStill}>{showStill?'Back to video':'Original photo'}</Button>}
