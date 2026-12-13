@@ -26,7 +26,7 @@ class Auth:
         self.versions = {role: hashlib.sha256((encoded if role == "owner" else role + ":" + encoded).encode()).hexdigest()
                          for role, encoded in self.passwords.items() if encoded}
         self.lock = threading.Lock()
-        self.failures = []
+        self.failures = {role: [] for role in self.passwords}
         for encoded in self.passwords.values():
             if not encoded:
                 continue
@@ -67,14 +67,14 @@ class Auth:
             raise HTTPException(401, "Account unavailable")
         with self.lock:
             now = time.monotonic()
-            self.failures = [t for t in self.failures if now-t < 300]
-            if len(self.failures) >= 8:
+            self.failures[role] = [t for t in self.failures[role] if now-t < 300]
+            if len(self.failures[role]) >= 8:
                 raise HTTPException(429, "Too many attempts; try again later")
             salt = encoded.split(":")[1]
             if not hmac.compare_digest(password_hash(password, salt), encoded):
-                self.failures.append(now)
+                self.failures[role].append(now)
                 raise HTTPException(401, "Invalid password")
-            self.failures.clear()
+            self.failures[role].clear()
         old = request.cookies.get(COOKIE)
         if old and len(old) <= 128:
             self.store.revoke(old)
