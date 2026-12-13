@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
-from app.features.observation_api import auth, mutation
+from app.features.observation_api import auth, mutation, role
 from app.features.observation_store import canonical, utc
 
 router = APIRouter(prefix="/api", tags=["sounds"])
@@ -181,7 +181,7 @@ class Sounds:
             raise HTTPException(404, "Sound not found")
         return row
 
-    def page(self, limit, offset, species, favorite, confidence, start, end, sort):
+    def page(self, limit, offset, species, favorite, confidence, start, end, sort, account="owner"):
         where, args = ["site=?", "confidence>=?"], [self.site, confidence]
         for condition, value in ((SPECIES+"=?", species), ("observed_at>=?", start),
                                  ("observed_at<?", end)):
@@ -189,7 +189,13 @@ class Sounds:
                 where.append(condition)
                 args.append(value)
         if favorite:
-            where.append("favorite=1")
+            if account == "owner":
+                where.append("favorite=1")
+            elif account == "guest":
+                where.append("0=1")
+            else:
+                where.append("EXISTS(SELECT 1 FROM personal_sounds p WHERE p.sound_id=sounds.id AND p.account=? AND p.favorite=1)")
+                args.append(account)
         order = {"time": "observed_at DESC,id DESC",
                  "species": SPECIES + " COLLATE NOCASE,observed_at DESC,id DESC",
                  "confidence": "confidence DESC,observed_at DESC,id DESC"}[sort]
@@ -200,11 +206,21 @@ class Sounds:
                               "(audio IS NOT NULL) AS preserved FROM sounds WHERE " +
                               " AND ".join(where) + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                               (*args, limit+1, offset)).fetchall()
+            items = [self.account_sound(db, r, account) for r in rows[:limit]]
         status = self.status()
-        return SoundPage(items=[sound(r) for r in rows[:limit]],
+        return SoundPage(items=items,
                          next_offset=offset+limit if len(rows)>limit else None,
                          configured=bool(self.url), last_sync=status.get("last_sync"),
-                         sync_error=status.get("error"))
+                         sync_error=status.get("error") if account != "guest" else None)
+
+    @staticmethod
+    def account_sound(db, row, account):
+        item = sound(row)
+        if account == "owner":
+            return item
+        favorite = db.execute("SELECT favorite FROM personal_sounds WHERE account=? AND sound_id=?", (account, item.id)).fetchone()
+        return item.model_copy(update={"favorite": bool(favorite[0]) if favorite and account != "guest" else False,
+                                       "preserved": item.preserved if account != "guest" else False})
 
     def species(self):
         with self.store.connect() as db:
@@ -245,7 +261,7 @@ class Sounds:
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise HTTPException(502, "BirdNET-Go media unavailable") from exc
 
-    def edit(self, oid, edit):
+    def edit(self, oid, edit, account="owner"):
         row = self.row(oid)
         data = image = None
         if edit.favorite is True and row["audio"] is None:
@@ -266,13 +282,17 @@ class Sounds:
                     raise HTTPException(507, "Saved sound storage budget reached")
                 db.execute("UPDATE sounds SET audio=?,spectrogram=? WHERE id=?", (data,image,oid))
             if edit.favorite is not None:
-                db.execute("UPDATE sounds SET favorite=? WHERE id=?", (edit.favorite,oid))
+                if account == "owner":
+                    db.execute("UPDATE sounds SET favorite=? WHERE id=?", (edit.favorite,oid))
+                else:
+                    db.execute("INSERT INTO personal_sounds(account,sound_id,favorite) VALUES (?,?,?) ON CONFLICT(account,sound_id) DO UPDATE SET favorite=excluded.favorite", (account,oid,edit.favorite))
             if edit.reset_species or edit.species is not None:
                 db.execute("UPDATE sounds SET corrected_species=? WHERE id=?",
                            (None if edit.reset_species else edit.species.strip(),oid))
             db.execute("INSERT INTO sound_annotations(sound_id,created_at,payload) VALUES (?,?,?)",
                        (oid,time.time(),canonical(edit.model_dump(exclude_unset=True))))
-        return sound(self.row(oid))
+        with self.store.connect() as db:
+            return self.account_sound(db, self.row(oid), account)
 
 
 @router.get("/sounds", dependencies=[Depends(auth)])
@@ -283,7 +303,7 @@ def list_sounds(request: Request, limit: int = Query(40, ge=1, le=100),
                 sort: str = Query("time", pattern="^(time|species|confidence)$")) -> SoundPage:
     if any(x is not None and not math.isfinite(x) for x in (start,end)) or (start is not None and end is not None and start>=end):
         raise HTTPException(400, "Invalid date range")
-    return request.app.state.sounds.page(limit,offset,species,favorite,confidence,start,end,sort)
+    return request.app.state.sounds.page(limit,offset,species,favorite,confidence,start,end,sort,account=role(request))
 
 
 @router.get("/sounds/species", dependencies=[Depends(auth)])
@@ -293,7 +313,7 @@ def sound_species(request: Request) -> list[str]:
 
 @router.patch("/sounds/{oid}", dependencies=[Depends(mutation)])
 def edit_sound(oid: int, edit: SoundEdit, request: Request) -> Sound:
-    return request.app.state.sounds.edit(oid,edit)
+    return request.app.state.sounds.edit(oid,edit,account=role(request))
 
 
 @router.get("/sounds/{oid}/audio", dependencies=[Depends(auth)], response_class=Response)
@@ -303,8 +323,8 @@ def audio(oid: int, request: Request, download: bool = False):
     data, mime = provider.media(row)
     headers = {"Accept-Ranges": "bytes"}
     if download:
-        if request.app.state.settings.replay_profile:
-            raise HTTPException(403, "Replay media cannot be exported")
+        if request.app.state.settings.replay_profile or role(request) == "guest":
+            raise HTTPException(403, "Media export unavailable")
         headers["Content-Disposition"] = f'attachment; filename="Perch-sound-{oid}.flac"'
     value = request.headers.get("range")
     if not value:

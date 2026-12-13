@@ -147,3 +147,15 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   await waitFor(()=>expect(screen.queryByRole('button',{name:'Save cover'})).toBeNull());
   post.mockReset();
 });
+
+test('guest observation offers viewing without personal or editing controls',async()=>{
+  get.mockResolvedValue({data:{items:[],next_before:null},response:new Response()} as never);
+  render(<MantineProvider><ObservationDialog readOnly canChooseCover={false} allowShare={false} item={{...bird,title:null,photo_version:null,note:'',favorite:false}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
+  expect(await screen.findByRole('button',{name:'Close observation'})).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Favorite'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Edit title'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Save photo'})).toBeNull();
+  expect(screen.queryByLabelText('Notes')).toBeNull();
+  expect(screen.queryByText('Detection details')).toBeNull();
+  expect(get).not.toHaveBeenCalledWith('/api/gallery',expect.anything());
+});

@@ -48,6 +48,8 @@ class Settings:
         self.clip_budget = max(0, int(os.getenv("PERCH_CLIP_BUDGET_MB", "1024"))) * 1024**2
         self.preserve_frames = os.getenv("PERCH_PRESERVE_FRAMES", "false").lower() == "true"
         self.password_hash = os.getenv("PERCH_OWNER_PASSWORD_HASH", "")
+        self.admin_password_hash = os.getenv("PERCH_ADMIN_PASSWORD_HASH", "")
+        self.guest_password_hash = os.getenv("PERCH_GUEST_PASSWORD_HASH", "")
         self.secure_cookie = os.getenv("PERCH_COOKIE_SECURE", "true").lower() == "true"
         self.enabled = bool(self.yawamf and self.frigate and self.key)
 

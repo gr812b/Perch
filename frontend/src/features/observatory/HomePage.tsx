@@ -55,7 +55,8 @@ function Photos({ title, rows, loaded, failed, onOpen, onBrowse, favorites = fal
   </section>;
 }
 
-export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, suspendLive = false }: {
+export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, suspendLive = false, readOnly = false }: {
+  readOnly?: boolean;
   suspendLive?: boolean;
   layout: HomeLayout; onOpen: (item: Observation) => void; onBrowse: (favorites: boolean) => void;
   onUnauthorized: () => void; revision: number;
@@ -105,7 +106,7 @@ export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, s
         <Paper withBorder radius="sm" p="md">
           <div className="home-metrics">{([
             ['Captures', summary?.captures], ['Species', summary?.species], ['Favorites', summary?.favorites],
-          ] as const).map(([label,value]) => <Stack key={label} gap={4}><Text size="xs" c="dimmed">{label}</Text>
+          ] as const).filter(([label])=>!readOnly||label!=='Favorites').map(([label,value]) => <Stack key={label} gap={4}><Text size="xs" c="dimmed">{label}</Text>
             {value === undefined ? failed ? <Text c="dimmed">Unavailable</Text> : <Skeleton height={28} width={48}/> : <Text className="home-number" fw={600}>{value.toLocaleString()}</Text>}</Stack>)}</div>
 
         </Paper>
@@ -117,7 +118,7 @@ export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, s
         </Paper>
       </section>
       <Photos title="Recent observations" rows={summary?.recent ?? []} loaded={!!summary || failed} failed={failed} onOpen={onOpen} onBrowse={onBrowse}/>
-      <Photos title="Favorites" rows={summary?.saved ?? []} loaded={!!summary || failed} failed={failed} onOpen={onOpen} onBrowse={onBrowse} favorites/>
+      {!readOnly&&<Photos title="Favorites" rows={summary?.saved ?? []} loaded={!!summary || failed} failed={failed} onOpen={onOpen} onBrowse={onBrowse} favorites/>}
     </div>
   </div>;
 }

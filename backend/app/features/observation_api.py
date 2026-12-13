@@ -28,12 +28,21 @@ def auth(request: Request):
     request.app.state.auth.require(request)
 
 
+def personal(request: Request):
+    return request.app.state.auth.require(request, ('owner', 'admin'))
+
+
+def role(request: Request):
+    return request.app.state.auth.require(request)
+
+
 def mutation(request: Request):
-    request.app.state.auth.require(request)
+    personal(request)
     request.app.state.auth.csrf(request)
 
 
 class Login(BaseModel):
+    role: Literal["owner", "admin", "guest"] = "owner"
     password: str = Field(min_length=1, max_length=1024)
 
 
@@ -41,26 +50,37 @@ class Session(BaseModel):
     authenticated: bool
     configured: bool
     sharing_allowed: bool = False
+    role: Literal["owner", "admin", "guest"] | None = None
+    accounts: list[Literal["owner", "admin", "guest"]] = Field(default_factory=list)
+
+
+def session_response(request):
+    a = request.app.state.auth
+    account = a.role(request)
+    return Session(authenticated=account is not None, configured=bool(a.versions),
+                   role=account, accounts=list(a.versions),
+                   sharing_allowed=account in ("owner", "admin") and not request.app.state.settings.replay_profile)
 
 
 @router.get("/session")
 def session(request: Request) -> Session:
-    a = request.app.state.auth
-    return Session(authenticated=a.logged_in(request), configured=bool(a.encoded),
-                   sharing_allowed=not bool(request.app.state.settings.replay_profile))
+    return session_response(request)
 
 
 @router.post("/session")
 def login(body: Login, request: Request, response: Response) -> Session:
-    request.app.state.auth.login(request, response, body.password)
-    return Session(authenticated=True, configured=True,
-                   sharing_allowed=not bool(request.app.state.settings.replay_profile))
+    a = request.app.state.auth
+    a.login(request, response, body.password, body.role)
+    return Session(authenticated=True, configured=bool(a.versions), role=body.role,
+                   accounts=list(a.versions),
+                   sharing_allowed=body.role != "guest" and not request.app.state.settings.replay_profile)
 
 
 @router.delete("/session")
 def logout(request: Request, response: Response) -> Session:
-    request.app.state.auth.logout(request, response)
-    return Session(authenticated=False, configured=bool(request.app.state.auth.encoded))
+    a = request.app.state.auth
+    a.logout(request, response)
+    return Session(authenticated=False, configured=bool(a.versions), accounts=list(a.versions))
 
 
 class JournalPage(BaseModel):
@@ -83,7 +103,7 @@ def journal_days(request: Request, timezone: Annotated[str, Query(max_length=100
     except (ZoneInfoNotFoundError, ValueError) as exc:
         raise HTTPException(400, "Invalid time zone") from exc
     state = request.app.state
-    return state.store.journal_days(state.settings.site, zone, species, favorite, unknown)
+    return state.store.journal_days(state.settings.site, zone, species, favorite, unknown, account=role(request))
 
 
 class Edit(BaseModel):
@@ -205,7 +225,7 @@ class Status(BaseModel):
 
 def get_observation(request, oid):
     state = request.app.state
-    item = state.store.get(state.settings.site, oid)
+    item = state.store.get(state.settings.site, oid, account=role(request))
     if item is None:
         raise HTTPException(404, "Observation not found")
     return item
@@ -229,7 +249,7 @@ def journal(request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 30,
     if any(t is not None and (not math.isfinite(t) or t < 0) for t in (start, end)) or (start is not None and end is not None and end <= start):
         raise HTTPException(400, "Invalid journal date range")
     try:
-        rows = state.store.list(state.settings.site, limit+1, before, species, favorite, unknown, start, end)
+        rows = state.store.list(state.settings.site, limit+1, before, species, favorite, unknown, start, end, account=role(request))
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     return JournalPage(items=rows[:limit], next_before=rows[limit-1].id if len(rows)>limit else None)
@@ -248,16 +268,19 @@ def edit(oid: int, body: Edit, request: Request) -> Observation:
         changes["species"] = changes["species"].strip()
     if isinstance(changes.get("title"), str):
         changes["title"] = changes["title"].strip() or None
-    result = state.store.edit(state.settings.site, oid, changes)
+    result = state.store.edit(state.settings.site, oid, changes, account=role(request))
     if result is None:
         raise HTTPException(404, "Observation not found")
     return result
 
 
-@router.get("/journal/{oid}/evidence", dependencies=[Depends(auth)])
+@router.get("/journal/{oid}/evidence", dependencies=[Depends(personal)])
 def evidence(oid: int, request: Request) -> dict:
     get_observation(request, oid)
-    return request.app.state.store.evidence(request.app.state.settings.site, oid)
+    result = request.app.state.store.evidence(request.app.state.settings.site, oid)
+    if role(request) != "owner":
+        result["annotations"] = []
+    return result
 
 
 @router.get("/counts", dependencies=[Depends(auth)])
@@ -265,7 +288,7 @@ def counts(request: Request) -> list[Count]:
     return request.app.state.store.stats(request.app.state.settings.site)
 
 
-@router.get("/status", dependencies=[Depends(auth)])
+@router.get("/status", dependencies=[Depends(personal)])
 def status(request: Request) -> Status:
     state = request.app.state
     return Status(site=state.settings.site, camera=state.settings.camera,
@@ -285,7 +308,7 @@ def home(request: Request, start: float, end: float,
     check_interval(start, end, 8 * 86400)
     state = request.app.state
     return HomeSummary.model_validate(
-        state.store.home_summary(state.settings.site, start, end, buckets)
+        state.store.home_summary(state.settings.site, start, end, buckets, account=role(request))
     )
 
 
@@ -308,7 +331,7 @@ def statistics(request: Request, day: date, timezone: Annotated[str, Query(max_l
         local = datetime.fromtimestamp(row["observed_at"], zone)
         grid[local.date().isoformat()][local.hour] += row["captures"]
         profiles.setdefault(row["species"], [0] * 24)[local.hour] += row["captures"]
-    timeline = state.store.timeline(site, start, end)
+    timeline = state.store.timeline(site, start, end, account=role(request))
     return Statistics(start=start, end=end, timeline=timeline[:5000], truncated=len(timeline)>5000,
                       days=[ActivityDay(day=d, counts=counts) for d, counts in grid.items()],
                       profiles=[DailyProfile(species=name, counts=counts) for name, counts in profiles.items()])
@@ -366,10 +389,10 @@ def frame(oid: int, request: Request):
     return Response(data, media_type=mime, headers={"X-Perch-Frame-Source": "recording"})
 
 
-@router.get("/journal/{oid}/photo", dependencies=[Depends(auth)], response_class=Response)
+@router.get("/journal/{oid}/photo", dependencies=[Depends(personal)], response_class=Response)
 def chosen_photo(oid: int, request: Request, thumbnail: bool = False):
     get_observation(request, oid)
-    data = request.app.state.store.chosen_photo(oid, thumbnail)
+    data = request.app.state.store.chosen_photo(oid, thumbnail, account=role(request))
     if data is None:
         raise HTTPException(404, "No chosen photograph")
     return Response(data, media_type="image/jpeg")
@@ -391,7 +414,7 @@ def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
     state = request.app.state
     try:
         state.store.choose_photo(state.settings.site, oid, body.clip_offset, data, thumbnail,
-                                 state.settings.frame_budget, body.source)
+                                 state.settings.frame_budget, body.source, account=role(request))
     except ValueError as exc:
         raise HTTPException(507, str(exc)) from exc
     return get_observation(request, oid)
@@ -476,12 +499,12 @@ def jpeg_bytes(value, cap):
         raise HTTPException(400, "Invalid or oversized JPEG") from exc
 
 
-@router.get("/gallery", dependencies=[Depends(auth)])
+@router.get("/gallery", dependencies=[Depends(personal)])
 def gallery(request: Request, limit: Annotated[int, Query(ge=1, le=100)] = 48,
             before: int | None = None, observation_id: int | None = None,
             species: str | None = None) -> GalleryPage:
     state = request.app.state
-    rows = state.store.gallery_list(state.settings.site, limit+1, before, observation_id, species)
+    rows = state.store.gallery_list(state.settings.site, limit+1, before, observation_id, species, account=role(request))
     return GalleryPage(items=rows[:limit], next_before=rows[limit-1]["id"] if len(rows)>limit else None)
 
 
@@ -501,7 +524,7 @@ def gallery_save(oid: int, body: GallerySave, request: Request) -> GalleryPhoto:
     elif body.source == "chosen":
         if not item.photo_version or body.version != item.photo_version:
             raise HTTPException(409, "Chosen photograph changed")
-        data = state.store.chosen_photo(oid)
+        data = state.store.chosen_photo(oid, account=role(request))
         if data is None:
             raise HTTPException(404, "Photograph unavailable")
         mime = "image/jpeg"
@@ -538,17 +561,17 @@ def gallery_save(oid: int, body: GallerySave, request: Request) -> GalleryPhoto:
         source_key = "snapshot"
     try:
         return GalleryPhoto.model_validate(state.store.gallery_save(
-            state.settings.site, oid, source_key, offset, mime, data, thumbnail, state.settings.frame_budget))
+            state.settings.site, oid, source_key, offset, mime, data, thumbnail, state.settings.frame_budget, account=role(request)))
     except LookupError as exc:
         raise HTTPException(404, "Observation unavailable") from exc
     except ValueError as exc:
         raise HTTPException(507, str(exc)) from exc
 
 
-@router.get("/gallery/{pid}/image", dependencies=[Depends(auth)], response_class=Response)
+@router.get("/gallery/{pid}/image", dependencies=[Depends(personal)], response_class=Response)
 def gallery_image(pid: int, request: Request, thumbnail: bool = False):
     state = request.app.state
-    photo = state.store.gallery_media(state.settings.site, pid, thumbnail)
+    photo = state.store.gallery_media(state.settings.site, pid, thumbnail, account=role(request))
     if photo is None:
         raise HTTPException(404, "Photograph not found")
     return Response(photo["data"], media_type="image/jpeg" if thumbnail else photo["media_type"])
@@ -557,7 +580,7 @@ def gallery_image(pid: int, request: Request, thumbnail: bool = False):
 @router.delete("/gallery/{pid}", dependencies=[Depends(mutation)], status_code=204)
 def gallery_remove(pid: int, request: Request):
     state = request.app.state
-    if not state.store.gallery_remove(state.settings.site, pid):
+    if not state.store.gallery_remove(state.settings.site, pid, account=role(request)):
         raise HTTPException(404, "Photograph not found")
     return Response(status_code=204)
 
@@ -570,7 +593,7 @@ def gallery_export(body: GalleryExport, request: Request):
     total = 0
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as archive:
         for pid in ids:
-            photo = state.store.gallery_media(state.settings.site, pid)
+            photo = state.store.gallery_media(state.settings.site, pid, account=role(request))
             if photo is None:
                 raise HTTPException(404, "Photograph not found")
             total += len(photo["data"])
@@ -735,7 +758,7 @@ def preserve_clip(oid: int, request: Request) -> Observation:
     return get_observation(request, oid)
 
 
-@router.get("/recording", dependencies=[Depends(auth)], response_class=StreamingResponse)
+@router.get("/recording", dependencies=[Depends(personal)], response_class=StreamingResponse)
 def recording(request: Request, start: float, end: float):
     check_interval(start, end, 600)
     camera = quote(request.app.state.settings.camera, safe="")

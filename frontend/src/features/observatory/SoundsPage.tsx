@@ -13,7 +13,7 @@ const stamp = (s:Sound) => new Date(s.observed_at*1000);
 const duration = (s:Sound) => s.start!=null&&s.end!=null?Math.max(0,s.end-s.start).toFixed(0)+' sec':'Duration unknown';
 const audioUrl = (s:Sound) => '/api/sounds/'+s.id+'/audio';
 
-function SoundPlayer({item,allowShare,onEdit,busy}:{item:Sound;allowShare:boolean;onEdit:(edit:Edit)=>void;busy:boolean}){
+function SoundPlayer({item,allowShare,onEdit,busy,readOnly}:{item:Sound;allowShare:boolean;onEdit:(edit:Edit)=>void;busy:boolean;readOnly:boolean}){
   const player=useRef<HTMLAudioElement>(null);
   const [failed,setFailed]=useState(false);
   const [imageFailed,setImageFailed]=useState(false);
@@ -42,20 +42,20 @@ function SoundPlayer({item,allowShare,onEdit,busy}:{item:Sound;allowShare:boolea
       {failed&&<Alert color="orange" mt="sm">Audio may have expired or may still be processing. <Button variant="subtle" size="xs" onClick={()=>{setFailed(false);setImageFailed(false);setRetry(v=>v+1);}}>Retry</Button></Alert>}
     </Paper>
     <Group>
-      <Button color={item.favorite?'yellow':undefined} variant={item.favorite?'light':'default'} loading={busy} leftSection={<IconStar size={18} fill={item.favorite?'currentColor':'none'}/>} onClick={()=>onEdit({favorite:!item.favorite,reset_species:false})}>{item.favorite?'Favorited':'Save to favorites'}</Button>
+      {!readOnly&&<Button color={item.favorite?'yellow':undefined} variant={item.favorite?'light':'default'} loading={busy} leftSection={<IconStar size={18} fill={item.favorite?'currentColor':'none'}/>} onClick={()=>onEdit({favorite:!item.favorite,reset_species:false})}>{item.favorite?'Favorited':'Save to favorites'}</Button>}
       {allowShare&&<Button component="a" href={audioUrl(item)+'?download=true'} download variant="default" leftSection={<IconDownload size={18}/>}>Download</Button>}
       {item.preserved&&<Text size="xs" c="teal">Audio preserved</Text>}
     </Group>
     <Text size="sm" c="dimmed">Original prediction: {item.provider_species} ({item.scientific_name}) · {item.model}</Text>
-    <Group align="end">
+    {!readOnly&&<Group align="end">
       <TextInput label="Correct identification" value={correction} onChange={e=>setCorrection(e.currentTarget.value)} maxLength={160} style={{flex:1}}/>
       <Button variant="light" disabled={busy||!correction.trim()||correction.trim()===item.species} onClick={()=>onEdit({species:correction.trim(),reset_species:false})}>Save</Button>
       {item.species!==item.provider_species&&<Button variant="subtle" disabled={busy} onClick={()=>{setCorrection(item.provider_species);onEdit({reset_species:true});}}>Reset</Button>}
-    </Group>
+    </Group>}
   </Stack>;
 }
 
-export function SoundsPage({onUnauthorized,allowShare}:{onUnauthorized:()=>void;allowShare:boolean}){
+export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnauthorized:()=>void;allowShare:boolean;readOnly?:boolean}){
   const [rows,setRows]=useState<Sound[]>([]);
   const [page,setPage]=useState<Page>();
   const [options,setOptions]=useState<string[]>([]);
@@ -117,7 +117,7 @@ export function SoundsPage({onUnauthorized,allowShare}:{onUnauthorized:()=>void;
     <Group justify="space-between"><div><Title order={1} size="h2">Sounds</Title><Text c="dimmed" size="sm">Listen to the backyard, one recording at a time.</Text></div><Tooltip label="Refresh sounds"><ActionIcon size="lg" variant="default" aria-label="Refresh sounds" onClick={()=>setRefresh(x=>x+1)}><IconRefresh size={18}/></ActionIcon></Tooltip></Group>
     <Group align="end" wrap="wrap">
       <SegmentedControl value={order} onChange={v=>setOrder(v as Order)} data={[{label:'Chronological',value:'time'},{label:'Species',value:'species'},{label:'Confidence',value:'confidence'}]}/>
-      <Checkbox label="Favorites" checked={favorite} onChange={e=>setFavorite(e.currentTarget.checked)} mb={9}/>
+      {!readOnly&&<Checkbox label="Favorites" checked={favorite} onChange={e=>setFavorite(e.currentTarget.checked)} mb={9}/>}
     </Group>
     <Group align="end" wrap="wrap">
       <Select label="Species" searchable clearable placeholder="All species" data={options} value={species||null} onChange={v=>setSpecies(v??'')}/>
@@ -134,7 +134,7 @@ export function SoundsPage({onUnauthorized,allowShare}:{onUnauthorized:()=>void;
       <button className="observation-day-heading" aria-expanded={!collapsed.has(label)} onClick={()=>toggle(label)}><IconChevronRight size={18} style={{transform:collapsed.has(label)?undefined:'rotate(90deg)'}}/><Text fw={550} size="sm" style={{flex:1}}>{label}</Text><Text c="dimmed" size="xs">{items.length} loaded</Text></button>
       {!collapsed.has(label)&&<Stack gap="xs">{items.map(item=><Paper key={item.id} withBorder p="sm" radius="md">
         <Group wrap="nowrap" gap="sm">
-          <ActionIcon variant="subtle" color={item.favorite?'yellow':'gray'} size="lg" aria-label={item.favorite?'Remove favorite':'Save favorite'} disabled={busy} onClick={()=>void edit(item,{favorite:!item.favorite,reset_species:false})}><IconStar size={20} fill={item.favorite?'currentColor':'none'}/></ActionIcon>
+          {!readOnly&&<ActionIcon variant="subtle" color={item.favorite?'yellow':'gray'} size="lg" aria-label={item.favorite?'Remove favorite':'Save favorite'} disabled={busy} onClick={()=>void edit(item,{favorite:!item.favorite,reset_species:false})}><IconStar size={20} fill={item.favorite?'currentColor':'none'}/></ActionIcon>}
           <ActionIcon variant="light" size="xl" radius="xl" aria-label={'Listen to '+item.species} onClick={()=>{setEditError('');setSelected(item);}}><IconPlayerPlay size={20}/></ActionIcon>
           <div style={{flex:1,minWidth:0}}><Text fw={550} truncate>{item.species}</Text><Text size="xs" c="dimmed">{order==='time'?stamp(item).toLocaleTimeString():stamp(item).toLocaleString()} · {duration(item)}{item.preserved?' · Saved':''}</Text></div>
           <Text size="sm" c="dimmed">{Math.round(item.confidence*100)}%</Text>
@@ -146,7 +146,7 @@ export function SoundsPage({onUnauthorized,allowShare}:{onUnauthorized:()=>void;
     {page?.next_offset!=null&&<Button variant="default" loading={loading} onClick={()=>void load(page.next_offset??0)}>Load more sounds</Button>}
     <Modal opened={!!selected} onClose={()=>{setSelected(undefined);setEditError('');}} title="Sound recording" size="lg" centered>
       {editError&&<Alert color="red" mb="sm">{editError}</Alert>}
-      {selected&&<SoundPlayer key={selected.id} item={selected} allowShare={allowShare} busy={busy} onEdit={changes=>void edit(selected,changes)}/>}
+      {selected&&<SoundPlayer readOnly={readOnly} key={selected.id} item={selected} allowShare={allowShare} busy={busy} onEdit={changes=>void edit(selected,changes)}/>}
     </Modal>
   </Stack>;
 }
