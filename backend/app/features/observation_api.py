@@ -36,10 +36,6 @@ def role(request: Request):
     return request.app.state.auth.require(request)
 
 
-def owner(request: Request):
-    return request.app.state.auth.require(request, ('owner',))
-
-
 def mutation(request: Request):
     personal(request)
     request.app.state.auth.csrf(request)
@@ -393,10 +389,10 @@ def frame(oid: int, request: Request):
     return Response(data, media_type=mime, headers={"X-Perch-Frame-Source": "recording"})
 
 
-@router.get("/journal/{oid}/photo", dependencies=[Depends(owner)], response_class=Response)
+@router.get("/journal/{oid}/photo", dependencies=[Depends(personal)], response_class=Response)
 def chosen_photo(oid: int, request: Request, thumbnail: bool = False):
     get_observation(request, oid)
-    data = request.app.state.store.chosen_photo(oid, thumbnail)
+    data = request.app.state.store.chosen_photo(oid, thumbnail, account=role(request))
     if data is None:
         raise HTTPException(404, "No chosen photograph")
     return Response(data, media_type="image/jpeg")
@@ -404,7 +400,6 @@ def chosen_photo(oid: int, request: Request, thumbnail: bool = False):
 
 @router.post("/journal/{oid}/photo", dependencies=[Depends(mutation)])
 def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
-    owner(request)
     item = get_observation(request, oid)
     if not (item.has_clip or item.preserved_clip):
         raise HTTPException(409, "No linked video clip")
@@ -419,7 +414,7 @@ def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
     state = request.app.state
     try:
         state.store.choose_photo(state.settings.site, oid, body.clip_offset, data, thumbnail,
-                                 state.settings.frame_budget, body.source)
+                                 state.settings.frame_budget, body.source, account=role(request))
     except ValueError as exc:
         raise HTTPException(507, str(exc)) from exc
     return get_observation(request, oid)
@@ -529,7 +524,7 @@ def gallery_save(oid: int, body: GallerySave, request: Request) -> GalleryPhoto:
     elif body.source == "chosen":
         if not item.photo_version or body.version != item.photo_version:
             raise HTTPException(409, "Chosen photograph changed")
-        data = state.store.chosen_photo(oid)
+        data = state.store.chosen_photo(oid, account=role(request))
         if data is None:
             raise HTTPException(404, "Photograph unavailable")
         mime = "image/jpeg"
@@ -763,7 +758,7 @@ def preserve_clip(oid: int, request: Request) -> Observation:
     return get_observation(request, oid)
 
 
-@router.get("/recording", dependencies=[Depends(auth)], response_class=StreamingResponse)
+@router.get("/recording", dependencies=[Depends(personal)], response_class=StreamingResponse)
 def recording(request: Request, start: float, end: float):
     check_interval(start, end, 600)
     camera = quote(request.app.state.settings.camera, safe="")
