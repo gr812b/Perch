@@ -42,14 +42,14 @@ function SoundPlayer({item,allowShare,onEdit,busy}:{item:Sound;allowShare:boolea
       {failed&&<Alert color="orange" mt="sm">Audio may have expired or may still be processing. <Button variant="subtle" size="xs" onClick={()=>{setFailed(false);setImageFailed(false);setRetry(v=>v+1);}}>Retry</Button></Alert>}
     </Paper>
     <Group>
-      <Button color={item.favorite?'yellow':undefined} variant={item.favorite?'light':'default'} loading={busy} leftSection={<IconStar size={18} fill={item.favorite?'currentColor':'none'}/>} onClick={()=>onEdit({favorite:!item.favorite})}>{item.favorite?'Favorited':'Save to favorites'}</Button>
+      <Button color={item.favorite?'yellow':undefined} variant={item.favorite?'light':'default'} loading={busy} leftSection={<IconStar size={18} fill={item.favorite?'currentColor':'none'}/>} onClick={()=>onEdit({favorite:!item.favorite,reset_species:false})}>{item.favorite?'Favorited':'Save to favorites'}</Button>
       {allowShare&&<Button component="a" href={audioUrl(item)+'?download=true'} download variant="default" leftSection={<IconDownload size={18}/>}>Download</Button>}
       {item.preserved&&<Text size="xs" c="teal">Audio preserved</Text>}
     </Group>
     <Text size="sm" c="dimmed">Original prediction: {item.provider_species} ({item.scientific_name}) · {item.model}</Text>
     <Group align="end">
       <TextInput label="Correct identification" value={correction} onChange={e=>setCorrection(e.currentTarget.value)} maxLength={160} style={{flex:1}}/>
-      <Button variant="light" disabled={busy||!correction.trim()||correction.trim()===item.species} onClick={()=>onEdit({species:correction.trim()})}>Save</Button>
+      <Button variant="light" disabled={busy||!correction.trim()||correction.trim()===item.species} onClick={()=>onEdit({species:correction.trim(),reset_species:false})}>Save</Button>
       {item.species!==item.provider_species&&<Button variant="subtle" disabled={busy} onClick={()=>{setCorrection(item.provider_species);onEdit({reset_species:true});}}>Reset</Button>}
     </Group>
   </Stack>;
@@ -134,7 +134,7 @@ export function SoundsPage({onUnauthorized,allowShare}:{onUnauthorized:()=>void;
       <button className="observation-day-heading" aria-expanded={!collapsed.has(label)} onClick={()=>toggle(label)}><IconChevronRight size={18} style={{transform:collapsed.has(label)?undefined:'rotate(90deg)'}}/><Text fw={550} size="sm" style={{flex:1}}>{label}</Text><Text c="dimmed" size="xs">{items.length} loaded</Text></button>
       {!collapsed.has(label)&&<Stack gap="xs">{items.map(item=><Paper key={item.id} withBorder p="sm" radius="md">
         <Group wrap="nowrap" gap="sm">
-          <ActionIcon variant="subtle" color={item.favorite?'yellow':'gray'} size="lg" aria-label={item.favorite?'Remove favorite':'Save favorite'} disabled={busy} onClick={()=>void edit(item,{favorite:!item.favorite})}><IconStar size={20} fill={item.favorite?'currentColor':'none'}/></ActionIcon>
+          <ActionIcon variant="subtle" color={item.favorite?'yellow':'gray'} size="lg" aria-label={item.favorite?'Remove favorite':'Save favorite'} disabled={busy} onClick={()=>void edit(item,{favorite:!item.favorite,reset_species:false})}><IconStar size={20} fill={item.favorite?'currentColor':'none'}/></ActionIcon>
           <ActionIcon variant="light" size="xl" radius="xl" aria-label={'Listen to '+item.species} onClick={()=>{setEditError('');setSelected(item);}}><IconPlayerPlay size={20}/></ActionIcon>
           <div style={{flex:1,minWidth:0}}><Text fw={550} truncate>{item.species}</Text><Text size="xs" c="dimmed">{order==='time'?stamp(item).toLocaleTimeString():stamp(item).toLocaleString()} · {duration(item)}{item.preserved?' · Saved':''}</Text></div>
           <Text size="sm" c="dimmed">{Math.round(item.confidence*100)}%</Text>
