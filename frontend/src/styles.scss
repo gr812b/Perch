@@ -311,3 +311,5 @@ body { background: var(--paper); color: var(--ink); }
 .live-edge-dot { width:8px; height:8px; border-radius:50%; background:#aaa; }
 .live-edge-button.is-current .live-edge-dot { background:#fa5252; }
 .live-frame,.dialog-video { cursor:pointer; }
+
+.live-rewind-delay { font-size:12px; font-variant-numeric:tabular-nums; white-space:nowrap; }
