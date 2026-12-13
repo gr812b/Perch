@@ -11,6 +11,7 @@ from app.features.observation_api import router as observation_router
 from app.features.observation_provider import Settings, Sync, Upstream
 from app.features.observation_store import Store
 from app.features.owner_auth import Auth
+from app.features.sounds import Sounds, router as sounds_router
 
 
 @asynccontextmanager
@@ -24,10 +25,13 @@ async def lifespan(app):
     app.state.auth = Auth(store, settings)
     app.state.live_slots = asyncio.Semaphore(4)
     app.state.sync = Sync(store, settings, upstream)
+    app.state.sounds = Sounds(store, settings)
+    app.state.sounds.start()
     app.state.sync.start_worker()
     try:
         yield
     finally:
+        app.state.sounds.close()
         app.state.sync.close()
 
 
@@ -46,3 +50,5 @@ async def private_cache(request: Request, call_next):
 app.include_router(health_router)
 app.include_router(observation_router)
 app.include_router(live_router)
+
+app.include_router(sounds_router)
