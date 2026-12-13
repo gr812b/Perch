@@ -1,13 +1,14 @@
 """Exercise the live cache with real compressed H264 fragments over a websocket."""
 import asyncio
 import json
+import struct
 import subprocess
 import time
 from types import SimpleNamespace
 
 from websockets.asyncio.server import serve
 
-from app.features.warm_live import StartupBuffer, WarmLive, boxes, fragments, video_track
+from app.features.warm_live import StartupBuffer, ViewerTimeline, WarmLive, boxes, fragments, video_track
 
 
 def test_warm_live_shares_keyframe_aligned_media_and_invalidates_on_disconnect(tmp_path):
@@ -85,3 +86,24 @@ def test_startup_buffer_expires_and_never_starts_from_dependent_frames(monkeypat
     assert not cache.snapshot(6)
     cache.add(b"new", True, 7)
     assert cache.snapshot(7) == (b"new",)
+
+
+def test_viewer_timeline_rebases_each_track_without_touching_payload_or_shared_cache():
+    def box(kind, data):
+        return struct.pack(">I4s", len(data) + 8, kind) + data
+
+    def packet(track, timestamp, version):
+        tfhd = box(b"tfhd", struct.pack(">II", 0, track))
+        tfdt = box(b"tfdt", struct.pack(">I", version << 24)
+                   + timestamp.to_bytes(8 if version else 4, "big"))
+        return box(b"moof", box(b"traf", tfhd + tfdt)) + box(b"mdat", b"compressed sample")
+
+    video = 90000 * 3600
+    audio = 48000 * 3650
+    cached = packet(1, video, 1) + packet(2, audio, 0)
+    first = ViewerTimeline()
+    assert first.rebase(cached) == packet(1, 0, 1) + packet(2, 0, 0)
+    later = packet(1, video + 9000, 1) + packet(2, audio + 4800, 0)
+    assert first.rebase(later) == packet(1, 9000, 1) + packet(2, 4800, 0)
+    assert ViewerTimeline().rebase(later) == packet(1, 0, 1) + packet(2, 0, 0)
+    assert cached == packet(1, video, 1) + packet(2, audio, 0)

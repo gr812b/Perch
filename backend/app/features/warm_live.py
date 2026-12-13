@@ -106,6 +106,55 @@ def fragments(data, track):
         raise ValueError("Incomplete go2rtc fragment")
 
 
+class ViewerTimeline:
+    """Start each viewer's track clocks at its first decode timestamp.
+
+    go2rtc starts tracks independently. A long-lived muxer may accumulate
+    different clock origins; browsers require overlapping audio/video ranges.
+    Only tfdt metadata changes. Sample durations, CTS offsets, and compressed
+    payloads are untouched, and the shared cache remains immutable.
+    """
+
+    def __init__(self):
+        self.origins = {}
+
+    def rebase(self, packet):
+        data = memoryview(packet)
+        for name, moof, _, end in boxes(data):
+            if name != b"moof":
+                continue
+            moof_offset = end - len(moof)
+            for kind, traf, _, traf_end in boxes(moof):
+                if kind != b"traf":
+                    continue
+                tfhd = child(traf, b"tfhd")
+                if tfhd is None:
+                    raise ValueError("Missing track fragment header")
+                track = uint(tfhd, 4)
+                traf_offset = moof_offset + traf_end - len(traf)
+                for tag, tfdt, _, tfdt_end in boxes(traf):
+                    if tag != b"tfdt":
+                        continue
+                    version = uint(tfdt, 0) >> 24
+                    if version not in (0, 1):
+                        raise ValueError("Unsupported decode timestamp version")
+                    size = 8 if version else 4
+                    timestamp = uint(tfdt, 4, size)
+                    origin = self.origins.setdefault(track, timestamp)
+                    if timestamp < origin:
+                        raise ValueError("Live track timestamp reset")
+                    if origin:
+                        # Copy lazily, so zero-origin fragments need no copy.
+                        if isinstance(packet, bytes):
+                            packet = bytearray(packet)
+                        offset = traf_offset + tfdt_end - len(tfdt) + 4
+                        packet[offset:offset + size] = (timestamp - origin).to_bytes(size, "big")
+                    break
+                else:
+                    raise ValueError("Missing decode timestamp")
+        return bytes(packet)
+
+
 class StartupBuffer:
     def __init__(self):
         self.packets = deque()
