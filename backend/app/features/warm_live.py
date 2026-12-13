@@ -14,7 +14,7 @@ from urllib.parse import quote
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("uvicorn.error.perch.live")
 CACHE_BYTES = 16 * 1024**2
 CACHE_SECONDS = 15
 CACHE_PACKETS = 2048
@@ -71,13 +71,23 @@ def keyframe(moof, track_id):
     if uint(tfhd, 4) != track_id:
         return False
     flags = uint(tfhd, 0) & 0xffffff
-    # go2rtc sets default sample flags on tfhd for each single-sample fragment.
-    if not flags & 0x20:
-        return False
+    # go2rtc uses tfhd default flags; some muxers override the first sample
+    # through trun. Never assume audio or an unknown flag is a random access point.
     offset = 8 + (8 if flags & 1 else 0) + 4 * sum(bool(flags & f) for f in (2, 8, 16))
-    sample = uint(tfhd, offset)
+    sample = uint(tfhd, offset) if flags & 0x20 else None
+    trun = child(traf, b"trun")
+    if trun is not None:
+        run_flags = uint(trun, 0) & 0xffffff
+        if not uint(trun, 4):
+            return False
+        offset = 8 + (4 if run_flags & 1 else 0)
+        if run_flags & 4:
+            sample = uint(trun, offset)
+        elif run_flags & 0x400:
+            offset += 4 * sum(bool(run_flags & f) for f in (0x100, 0x200))
+            sample = uint(trun, offset)
     # sample_depends_on == 2 and sample_is_non_sync_sample == 0.
-    return sample & 0x03010000 == 0x02000000
+    return sample is not None and sample & 0x03010000 == 0x02000000
 
 
 def fragments(data, track):
