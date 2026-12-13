@@ -1,6 +1,7 @@
 """Account boundaries, including upgrading existing owner data."""
 import base64
 import hashlib
+import time
 
 from fastapi.testclient import TestClient
 
@@ -56,7 +57,6 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
             PRAGMA user_version=4;
         """)
     # A previously issued owner cookie still authenticates after the upgrade.
-    import time
     store.session("legacy-session", hashlib.sha256(owner_hash.encode()).hexdigest(), time.time()+600)
     headers = {"X-Perch-Request": "1"}
     base = f"/api/journal/{oid}"
@@ -76,6 +76,7 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
             assert result.status_code == 200, result.text
             assert result.json()["role"] == account
 
+        client.cookies.clear()
         login("admin", "admin-only")
         assert client.get(base).json()["title"] is None
         assert client.get(base).json()["note"] == ""
