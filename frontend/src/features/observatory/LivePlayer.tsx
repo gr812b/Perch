@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, Group, Text, Title } from '@mantine/core';
 
 import { api } from '../../api/client';
-import { PlayerControls } from './PlayerControls';
+import { LIVE_DELAY, liveWindow, PlayerControls } from './PlayerControls';
 import { expandMedia } from './MediaToolbar';
 
 type Connection = 'connecting' | 'live' | 'reconnecting';
@@ -22,6 +22,8 @@ export function selectLiveMediaSource(standard?: typeof MediaSource, managed?: t
 export function LivePlayer() {
   const ref = useRef<HTMLVideoElement>(null);
   const stage=useRef<HTMLDivElement>(null);
+  const followLive=useRef(true);
+  const userPaused=useRef(false);
   const [expanded,setExpanded]=useState(false);
   const failures = useRef(0);
   const previewStarted = useRef(performance.now());
@@ -59,6 +61,8 @@ export function LivePlayer() {
     setConnection(failures.current ? 'reconnecting' : 'connecting');
     setNeedsPlay(false);
     setResolution(0);
+    followLive.current=true;
+    userPaused.current=false;
     // Safari requires remote playback to be disabled for ManagedMediaSource
     // when there is no alternate AirPlay source. Leave HLS/ordinary MSE alone.
     video.disableRemotePlayback = !useHls && !!selected?.isManaged;
@@ -74,7 +78,7 @@ export function LivePlayer() {
 
     let startup = window.setTimeout(() => fail('startup timeout'), 30000);
     function requestPlay() {
-      if (disposed || failed || started) return;
+      if (disposed || failed || started || userPaused.current) return;
       video.muted = true;
       void video.play().catch(error => {
         if (disposed || failed || started || error?.name !== 'NotAllowedError') return;
@@ -169,7 +173,7 @@ export function LivePlayer() {
         void import('hls.js').then(({default: Hls}) => {
           if (disposed || failed) return;
           if (!Hls.isSupported()) { fail('HLS unsupported'); return; }
-          const hls = new Hls({liveSyncDurationCount: 3, maxBufferLength: 12, backBufferLength: 10});
+          const hls = new Hls({liveSyncDurationCount: 3, maxBufferLength: 12, backBufferLength: 60});
           release = () => hls.destroy();
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal) fail(data.type + ': ' + data.details);
@@ -208,10 +212,11 @@ export function LivePlayer() {
             } else if (!video.paused && !video.seeking) {
               const lag = end - video.currentTime;
               // Prefer a few seconds of resilience to constant live-edge seeks.
-              if (lag > 8 && !queue.length) video.currentTime = Math.max(start, end - 3.5);
-              video.playbackRate = lag > 5 ? 1.03 : 1;
+              if (video.currentTime < start) video.currentTime = start;
+              else if (followLive.current && lag > 8 && !queue.length) video.currentTime = Math.max(start, end - LIVE_DELAY);
+              video.playbackRate = followLive.current && lag > 5 ? 1.03 : 1;
             }
-            if (end - start > 60) { buffer.remove(start, end - 30); return; }
+            if (end - start > 65) { buffer.remove(start, end - 60); return; }
           }
           const next = queue.shift();
           if (next) { bytes -= next.byteLength; buffer.appendBuffer(next); }
@@ -262,6 +267,23 @@ export function LivePlayer() {
       if (!failed) stop();
     };
   }, [attempt, fallback, quality]);
+  function seekLive(at:number,follow:boolean){
+    const v=ref.current;if(!v)return;
+    const range=liveWindow(v);if(!range)return;
+    followLive.current=follow;
+    v.playbackRate=1;
+    v.currentTime=Math.max(range.start,Math.min(range.edge,at));
+    if(follow){userPaused.current=false;void v.play().catch(()=>{});}
+  }
+  function toggleLive(v:HTMLVideoElement){
+    if(!v.paused&&!v.ended){
+      followLive.current=false;userPaused.current=true;v.playbackRate=1;
+    }else{
+      userPaused.current=false;
+      const range=liveWindow(v);
+      if(range&&v.currentTime<range.start)v.currentTime=range.start;
+    }
+  }
   return <div className="live-player">
     <Group justify="space-between" mb="sm" wrap="nowrap">
       <Title order={3} size="h4">Camera</Title>
@@ -275,14 +297,14 @@ export function LivePlayer() {
       </Group>
     </Group>
     <div ref={stage} className={"live-stage"+(expanded?" media-expanded":"")}>
-      <video className="live-frame" ref={ref} autoPlay muted playsInline aria-label="Live camera video" />
+      <video className="live-frame" ref={ref} tabIndex={0} autoPlay muted playsInline aria-label="Live camera video" />
       {connection !== 'live' && <div className="live-preview" aria-hidden="true">
         <img src={'/api/preview?attempt=' + attempt} alt="" className={previewReady ? 'is-ready' : ''}
           onLoad={() => { setPreviewReady(true); console.info('Perch camera preview:', Math.round(performance.now() - previewStarted.current), 'ms'); }}
           onError={() => setPreviewReady(false)}/>
         {previewReady && <span>Camera snapshot</span>}
       </div>}
-      <PlayerControls live video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
+      <PlayerControls live onLiveSeek={seekLive} onToggle={toggleLive} video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
         onQuality={next=>{if(next!==quality){failures.current=0;setFallback(false);setQuality(next);}}}
         onFullscreen={()=>{void expandMedia(stage.current).then(done=>{if(!done)setExpanded(v=>!v);});}}/>
     </div>
