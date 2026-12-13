@@ -1,1 +1,1 @@
-Publish integrated frame timeline and mobile live playback (PR #11, 8aacf201167c546a160639576025aef2c93b519f). Full validation and browser acceptance 48832891151 passed.
+Publish independent BirdNET-Go Sounds journal and research Compose cleanup (PR #12, 41b34a2437ee69f6a03e4647eec64bee3ac07cf4). Full validation including actual browser FLAC playback, seeking and offline preservation passed: 49050482807.
