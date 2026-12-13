@@ -213,8 +213,9 @@ class Viewer:
 
 
 class WarmLive:
-    def __init__(self, settings):
+    def __init__(self, settings, camera=None):
         self.settings = settings
+        self.camera = camera or settings.camera
         self.cache = StartupBuffer()
         self.mime = None
         self.init = None
@@ -257,7 +258,7 @@ class WarmLive:
 
     async def run(self):
         target = self.settings.go2rtc.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-        target += "/api/ws?src=" + quote(self.settings.camera, safe="")
+        target += "/api/ws?src=" + quote(self.camera, safe="")
         while True:
             self.reset()
             started = time.monotonic()

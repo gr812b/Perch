@@ -44,6 +44,11 @@ async def live(socket: WebSocket):
     if not state.settings.go2rtc or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", state.settings.camera):
         await socket.close(code=1011)
         return
+    quality = socket.query_params.get('quality', 'original')
+    warm = state.warm_streams.get(quality)
+    if warm is None:
+        await socket.close(code=1008)
+        return
     if state.live_slots.locked():
         await socket.close(code=1013)
         return
@@ -74,7 +79,7 @@ async def live(socket: WebSocket):
             return True
 
         try:
-            viewer, mime, init, packets = await receive_or_close(state.warm_live.subscribe())
+            viewer, mime, init, packets = await receive_or_close(warm.subscribe())
             if not await authorized():
                 code = 1008
                 return
@@ -99,7 +104,24 @@ async def live(socket: WebSocket):
                 if not await authorized():
                     code = 1008
                     break
-                await asyncio.wait_for(socket.send_bytes(timeline.rebase(packet)), 5)
+                # Briefly coalesce complete fragments to reduce WebSocket overhead
+                # and browser append operations, without transcoding or dropping data.
+                await asyncio.sleep(0.1)
+                batch = [packet]
+                ended = False
+                while not viewer.queue.empty():
+                    following = await viewer.receive()
+                    if following is None:
+                        ended = True
+                        break
+                    batch.append(following)
+                for part in startup_batches(batch):
+                    if watcher.done():
+                        return
+                    await asyncio.wait_for(socket.send_bytes(timeline.rebase(part)), 5)
+                if ended:
+                    code = 1011
+                    break
         except WebSocketDisconnect:
             pass
         except (OSError, TimeoutError, RuntimeError, ValueError) as exc:
@@ -107,7 +129,7 @@ async def live(socket: WebSocket):
             code = 1011
         finally:
             if viewer is not None:
-                state.warm_live.unsubscribe(viewer)
+                warm.unsubscribe(viewer)
             for task in (pending, watcher):
                 if task is not None and not task.done():
                     task.cancel()
@@ -202,10 +224,19 @@ def live_hls_fetch(state, path, params, limit):
             raise HTTPException(502, "Live media unavailable") from exc
 
 
-@router.get("/api/live-hls/stream.m3u8")
-def live_hls_start(request: Request):
+@router.get("/api/live-qualities")
+def live_qualities(request: Request) -> list[str]:
     state = live_hls_state(request)
-    data = live_hls_fetch(state, "/api/stream.m3u8", {"src": state.settings.camera, "mp4": ""}, 65536)
+    return list(state.settings.live_streams)
+
+
+@router.get("/api/live-hls/stream.m3u8")
+def live_hls_start(request: Request, quality: str = "original"):
+    state = live_hls_state(request)
+    camera = state.settings.live_streams.get(quality)
+    if camera is None:
+        raise HTTPException(404, "Live quality unavailable")
+    data = live_hls_fetch(state, "/api/stream.m3u8", {"src": camera, "mp4": ""}, 65536)
     try:
         playlist, sid = live_hls_playlist(data.decode("utf-8"))
     except ValueError as exc:

@@ -329,6 +329,7 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
     monkeypatch.setenv("PERCH_GO2RTC_URL", "http://go2rtc:1984")
     monkeypatch.setenv("PERCH_CAMERA", "backyard")
     with TestClient(app) as client:
+        assert client.get("/api/live-qualities").status_code == 401
         assert client.get("/api/live-hls/stream.m3u8").status_code == 401
         assert client.post("/api/session", headers={"X-Perch-Request": "1"},
                            json={"password": "owner-only"}).status_code == 200
@@ -354,6 +355,8 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
 
         app.state.upstream.client.close()
         app.state.upstream.client = httpx.Client(transport=httpx.MockTransport(respond))
+        assert client.get("/api/live-qualities").json() == ["original"]
+        assert client.get("/api/live-hls/stream.m3u8?quality=sd").status_code == 404
         assert client.get("/api/live-hls/hls/segment.m4s?id=Other123&n=1").status_code == 404
         master = client.get("/api/live-hls/stream.m3u8")
         assert master.status_code == 200

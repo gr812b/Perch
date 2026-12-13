@@ -91,7 +91,7 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:()=>{}} as never);
   vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,abc');
   const photo={id:21,observation_id:7,digest:'abc',source_key:'clip:12500',clip_offset:12.5,saved_at:1234,media_type:'image/jpeg',bytes:100,observed_at:1234,title:'Morning jay',species:'Jay'};
-  get.mockResolvedValue({data:{items:[],next_before:null},response:new Response()} as never);
+  get.mockImplementation(async path=>({data:path==='/api/journal/{oid}/filmstrip'?{previews:Array(8).fill('data:image/jpeg;base64,abc'),cadence:.1,duration:60}:{items:[],next_before:null},response:new Response()} as never));
   const post=vi.mocked(api.POST);
   post.mockResolvedValue({data:photo,response:new Response()} as never);
   render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true,preserved_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
@@ -103,7 +103,10 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   expect(screen.queryByRole('button',{name:'Save cover'})).toBeNull();
   expect(document.querySelectorAll('video')).toHaveLength(1);
   Object.defineProperties(player,{duration:{value:60},readyState:{value:2,configurable:true},paused:{value:true},seeking:{value:false,configurable:true},videoWidth:{value:1920},videoHeight:{value:1080}});
+  fireEvent.loadedMetadata(player);
   fireEvent.loadedData(player);
+  await waitFor(()=>expect(document.querySelectorAll('.frame-track-cell img')).toHaveLength(8));
+  expect(document.querySelectorAll('video')).toHaveLength(1);
   expect(save.disabled).toBe(false);
   player.currentTime=12.5;
   fireEvent.seeking(player);

@@ -7,6 +7,7 @@ from fastapi import FastAPI, Request
 
 from app.features.health import router as health_router
 from app.features.live import router as live_router
+from app.features.media_derivatives import Derivatives
 from app.features.observation_api import router as observation_router
 from app.features.observation_provider import Settings, Sync, Upstream
 from app.features.observation_store import Store
@@ -23,11 +24,15 @@ async def lifespan(app):
     upstream = Upstream(settings)
     app.state.settings = settings
     app.state.store = store
+    app.state.derivatives = Derivatives(store.path.parent)
     app.state.upstream = upstream
     app.state.auth = Auth(store, settings)
     app.state.live_slots = asyncio.Semaphore(4)
-    app.state.warm_live = WarmLive(settings)
-    app.state.warm_live.start()
+    app.state.warm_streams = {quality: WarmLive(settings, camera)
+                              for quality, camera in settings.live_streams.items()}
+    app.state.warm_live = app.state.warm_streams['original']
+    for stream in app.state.warm_streams.values():
+        stream.start()
     app.state.sync = Sync(store, settings, upstream)
     app.state.sounds = Sounds(store, settings)
     app.state.sounds.start()
@@ -35,7 +40,7 @@ async def lifespan(app):
     try:
         yield
     finally:
-        await app.state.warm_live.close()
+        await asyncio.gather(*(stream.close() for stream in app.state.warm_streams.values()))
         app.state.sounds.close()
         app.state.sync.close()
 

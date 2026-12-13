@@ -3,6 +3,8 @@ import { MantineProvider } from '@mantine/core';
 import { afterEach, expect, test, vi } from 'vitest';
 import { LivePlayer, selectLiveMediaSource } from './LivePlayer';
 
+vi.mock('../../api/client',()=>({api:{GET:vi.fn().mockResolvedValue({data:['original'],response:new Response()})}}));
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();

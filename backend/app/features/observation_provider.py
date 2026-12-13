@@ -30,6 +30,13 @@ class Settings:
         self.camera = os.getenv("PERCH_CAMERA", "backyard")
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", self.camera):
             raise ValueError("Camera must be a configured camera name")
+        self.live_streams = {"original": self.camera}
+        for quality in ("hd", "sd"):
+            stream = os.getenv("PERCH_LIVE_" + quality.upper() + "_STREAM", "")
+            if stream:
+                if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", stream):
+                    raise ValueError("Live stream must be a configured go2rtc name")
+                self.live_streams[quality] = stream
         self.yawamf = base_url(os.getenv("PERCH_YAWAMF_URL"))
         self.frigate = base_url(os.getenv("PERCH_FRIGATE_URL"))
         self.go2rtc = base_url(os.getenv("PERCH_GO2RTC_URL"))

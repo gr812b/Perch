@@ -55,7 +55,8 @@ function Photos({ title, rows, loaded, failed, onOpen, onBrowse, favorites = fal
   </section>;
 }
 
-export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision }: {
+export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision, suspendLive = false }: {
+  suspendLive?: boolean;
   layout: HomeLayout; onOpen: (item: Observation) => void; onBrowse: (favorites: boolean) => void;
   onUnauthorized: () => void; revision: number;
 }) {
@@ -97,7 +98,7 @@ export function HomePage({ layout, onOpen, onBrowse, onUnauthorized, revision }:
     {failed && <Text role="alert" c="red" size="sm" mb="md">Observation summary unavailable. Try refreshing.{summary ? ' Showing last successful results.' : ''}</Text>}
     <div className={'home-grid home-layout-' + layout}>
       <section className="home-camera">
-        <LivePlayer/>
+        {suspendLive?<div className="live-player"><Text c="dimmed" size="sm">Live camera paused while viewing observation</Text></div>:<LivePlayer/>}
       </section>
       <section className="home-summary">
         <Title order={3} size="h4" mb="sm">Observations</Title>
