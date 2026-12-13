@@ -58,32 +58,17 @@ export function LivePlayer() {
     timing('connecting');
 
     let startup = window.setTimeout(() => fail('startup timeout'), 30000);
-    let autoplayRetry: number | undefined;
-    let readyDenials = 0;
     function requestPlay() {
       if (disposed || failed || started) return;
-      // The initial play() request can be rejected before Safari has decoded
-      // a frame. Never interpret that as a final autoplay-policy decision.
-      const ready = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
       video.muted = true;
       void video.play().catch(error => {
         if (disposed || failed || started || error?.name !== 'NotAllowedError') return;
-        if (!ready || document.hidden) return;
-        if (autoplayRetry !== undefined) return;
-        if (++readyDenials < 2) {
-          autoplayRetry = window.setTimeout(() => {
-            autoplayRetry = undefined;
-            requestPlay();
-          }, 500);
-        } else if (!useHls && nativeHls) {
-          // Native HLS has a different autoplay/attachment path on Apple.
-          fail('autoplay denied with ready media');
-        } else {
-          // Only a genuine, repeated policy denial on ready media may require
-          // a gesture (for example Safari Low Power Mode).
-          clearTimeout(startup);
-          setNeedsPlay(true);
-        }
+        if (document.hidden) return;
+        // A real policy denial can occur before any frame is decoded. Keep
+        // this transport and offer a direct gesture immediately; readiness
+        // events may still retry automatically if policy permits it later.
+        clearTimeout(startup);
+        setNeedsPlay(true);
       });
     }
     function visibleAgain() {
@@ -109,7 +94,6 @@ export function LivePlayer() {
     function stop() {
       clearTimeout(startup);
       clearInterval(heartbeat);
-      if (autoplayRetry !== undefined) clearTimeout(autoplayRetry);
       video.removeEventListener('loadeddata', requestPlay);
       video.removeEventListener('canplay', requestPlay);
       document.removeEventListener('visibilitychange', visibleAgain);
@@ -132,6 +116,7 @@ export function LivePlayer() {
       previewStarted.current = performance.now();
       if (started) setPreviewReady(false);
       failures.current++;
+      setNeedsPlay(false);
       setConnection('reconnecting');
       // A failed HLS session is disposable. Alternate transports when possible,
       // with bounded backoff, rather than giving up or reusing a broken session.
@@ -144,7 +129,6 @@ export function LivePlayer() {
     video.onplaying = () => {
       if (disposed || failed) return;
       started = true;
-      if (autoplayRetry !== undefined) clearTimeout(autoplayRetry);
       setNeedsPlay(false);
       lastTime = video.currentTime;
       lastProgress = Date.now();
