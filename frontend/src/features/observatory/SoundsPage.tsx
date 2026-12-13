@@ -38,7 +38,7 @@ function SoundPlayer({item,allowShare,onEdit,busy}:{item:Sound;allowShare:boolea
         </button>
         {length>0&&<div aria-hidden="true" style={{position:'absolute',top:0,bottom:0,left:(position/length*100)+'%',width:2,background:'#f4d38a',pointerEvents:'none'}}/>}
       </div>:<Group justify="space-between"><Text c="dimmed" size="sm">Spectrogram unavailable.</Text><Button variant="subtle" size="xs" onClick={()=>{setImageFailed(false);setRetry(v=>v+1);}}>Retry</Button></Group>}
-      <audio key={retry} ref={player} controls preload="metadata" src={audioUrl(item)+'?r='+retry} style={{width:'100%',marginTop:12}} onError={()=>setFailed(true)} onLoadedMetadata={e=>setLength(e.currentTarget.duration)} onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)}/>
+      <audio key={retry} ref={player} controls autoPlay preload="metadata" aria-label="Sound audio player" src={audioUrl(item)+'?r='+retry} style={{width:'100%',marginTop:12}} onError={()=>setFailed(true)} onLoadedMetadata={e=>setLength(e.currentTarget.duration)} onTimeUpdate={e=>setPosition(e.currentTarget.currentTime)}/>
       {failed&&<Alert color="orange" mt="sm">Audio may have expired or may still be processing. <Button variant="subtle" size="xs" onClick={()=>{setFailed(false);setImageFailed(false);setRetry(v=>v+1);}}>Retry</Button></Alert>}
     </Paper>
     <Group>
