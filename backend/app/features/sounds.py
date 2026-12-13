@@ -138,7 +138,7 @@ class Sounds:
                                  source=self.source, limit=200, offset=offset, sortBy="date_asc")
             rows = page["data"]
             if not isinstance(rows, list):
-                raise ValueError("Unexpected acoustic page")
+                raise TypeError("Unexpected acoustic page")
             for raw in rows:
                 if raw["source"]["id"] != self.source:
                     continue
