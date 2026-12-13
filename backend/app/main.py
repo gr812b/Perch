@@ -1,4 +1,4 @@
-"""FastAPI composition and one bounded provider worker."""
+"""FastAPI composition and bounded provider workers."""
 import asyncio
 import os
 from contextlib import asynccontextmanager
@@ -11,7 +11,8 @@ from app.features.observation_api import router as observation_router
 from app.features.observation_provider import Settings, Sync, Upstream
 from app.features.observation_store import Store
 from app.features.owner_auth import Auth
-from app.features.sounds import Sounds, router as sounds_router
+from app.features.sounds import Sounds
+from app.features.sounds import router as sounds_router
 
 
 @asynccontextmanager
