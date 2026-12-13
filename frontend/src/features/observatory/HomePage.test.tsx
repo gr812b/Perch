@@ -35,3 +35,10 @@ test('local Today begins at midnight and week is a rolling seven days', () => {
   const week = observationWindow('week', now);
   expect(week.end - week.start).toBe(7 * 86400);
 });
+
+test('guest home omits favorites metrics and collection',async()=>{
+  get.mockResolvedValue({data:{captures:42,species:3,favorites:0,activity:[1,41],recent:[],saved:[]},response:new Response()} as never);
+  render(<MantineProvider><HomePage readOnly layout="split" onOpen={vi.fn()} onBrowse={vi.fn()} onUnauthorized={vi.fn()} revision={0}/></MantineProvider>);
+  expect(await screen.findByText('42')).toBeTruthy();
+  expect(screen.queryByText('Favorites')).toBeNull();
+});
