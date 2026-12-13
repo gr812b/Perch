@@ -26,6 +26,9 @@ test('native HLS recovers from a failed session without declaring the camera off
   expect(screen.getByText('Camera snapshot')).toBeTruthy();
   const video = screen.getByLabelText('Live camera video') as HTMLVideoElement;
   expect(video.getAttribute('src')).toBe('/api/live-hls/stream.m3u8');
+  const controls=screen.getByRole('group',{name:'Live video controls'});
+  expect(video.parentElement?.contains(controls)).toBe(true);
+  expect(controls.contains(screen.getByRole('button',{name:'Live quality'}))).toBe(true);
   fireEvent.error(video);
   expect(screen.getByRole('status').textContent).toContain('Reconnecting video');
   expect(video.hasAttribute('src')).toBe(false);
