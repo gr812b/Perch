@@ -1,6 +1,7 @@
 """Read-only, authenticated live MSE relay; never forward browser control messages."""
 import asyncio
 import json
+import logging
 import re
 import time
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
@@ -11,6 +12,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 
 
 @router.websocket("/api/live")
@@ -21,13 +23,16 @@ async def live(socket: WebSocket):
     if (not host or origin.netloc != host or origin.scheme not in ("http", "https")
             or (state.settings.secure_cookie and origin.scheme != "https")
             or not await asyncio.to_thread(state.auth.logged_in, socket)):
+        log.info("Live MSE rejected: origin or owner session")
         await socket.close(code=1008)
         return
     if not state.settings.go2rtc or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", state.settings.camera):
+        log.warning("Live MSE unavailable: camera configuration")
         await socket.close(code=1011)
         return
     # No source, codecs, URLs or control messages from the browser reach go2rtc.
     if state.live_slots.locked():
+        log.info("Live MSE busy: relay capacity reached")
         await socket.close(code=1013)
         return
     async with state.live_slots:
@@ -51,6 +56,7 @@ async def live(socket: WebSocket):
                         if watcher in done:
                             break
                         if incoming not in done:
+                            log.warning("Live MSE upstream receive timeout")
                             code = 1011
                             break
                         message = incoming.result()
@@ -70,7 +76,9 @@ async def live(socket: WebSocket):
                                 and mime.startswith("video/mp4;") and len(mime) <= 256):
                             await asyncio.wait_for(socket.send_json({"type": "mse", "value": mime}), 10)
                             negotiated = True
+                            log.info("Live MSE negotiated")
                         else:
+                            log.warning("Live MSE unexpected upstream control message")
                             code = 1011
                             break
                     elif negotiated:
@@ -78,9 +86,11 @@ async def live(socket: WebSocket):
                     else:
                         code = 1011
                         break
-        except (OSError, WebSocketException, TimeoutError, ValueError, WebSocketDisconnect):
+        except (OSError, WebSocketException, TimeoutError, ValueError, WebSocketDisconnect) as exc:
+            log.warning("Live MSE relay failed: %s", type(exc).__name__)
             code = 1011
         finally:
+            log.info("Live MSE relay closed: %s", code)
             if not watcher.done():
                 watcher.cancel()
                 await asyncio.gather(watcher, return_exceptions=True)
@@ -144,21 +154,33 @@ def live_hls_state(request):
 
 
 def live_hls_fetch(state, path, params, limit):
-    try:
-        with state.upstream.client.stream("GET", state.settings.go2rtc + path, params=params) as upstream:
-            upstream.raise_for_status()
-            data = bytearray()
-            for chunk in upstream.iter_bytes():
-                data.extend(chunk)
-                if len(data) > limit:
-                    raise ValueError("Live media exceeds limit")
-            if not data:
-                raise ValueError("Empty live media")
-            return bytes(data)
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(404 if exc.response.status_code == 404 else 502, "Live media unavailable") from exc
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "Live media unavailable") from exc
+    # go2rtc can answer 404 after ~3 s while a new consumer waits for its
+    # first keyframe. Retrying media on the same scoped session gives it
+    # time to receive packets without requesting a new camera or encoding.
+    media = path in ("/api/hls/init.mp4", "/api/hls/segment.m4s", "/api/hls/segment.ts")
+    attempts = 4 if media else 1
+    for attempt in range(attempts):
+        try:
+            with state.upstream.client.stream("GET", state.settings.go2rtc + path, params=params) as upstream:
+                upstream.raise_for_status()
+                data = bytearray()
+                for chunk in upstream.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > limit:
+                        raise ValueError("Live media exceeds limit")
+                if not data:
+                    raise ValueError("Empty live media")
+                return bytes(data)
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 404 and attempt + 1 < attempts:
+                time.sleep(0.15)
+                continue
+            log.warning("Live HLS upstream %s returned %s", path, status)
+            raise HTTPException(404 if status == 404 else 502, "Live media unavailable") from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            log.warning("Live HLS upstream %s failed: %s", path, type(exc).__name__)
+            raise HTTPException(502, "Live media unavailable") from exc
 
 
 @router.get("/api/live-hls/stream.m3u8")
