@@ -4,6 +4,7 @@ Run after the frontend build, with backend dev dependencies, ffmpeg, Playwright
 and Chrome installed: python frontend/tests/browser_media.py
 """
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -12,6 +13,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -50,6 +52,28 @@ def main():
             "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10",
             "-frames:v", "1", "-threads", "1", str(fixture / "poster.jpg"),
         ], check=True)
+        subprocess.run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-f", "lavfi", "-i", "sine=frequency=1200:sample_rate=48000",
+            "-t", "12", "-c:a", "flac", str(fixture / "sound.flac"),
+        ], check=True)
+        subprocess.run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(fixture / "sound.flac"), "-lavfi", "showspectrumpic=s=800x240:legend=0",
+            "-frames:v", "1", "-threads", "1", str(fixture / "sound.png"),
+        ], check=True)
+        at = time.time() - 30
+        def iso(t):
+            return datetime.fromtimestamp(t, UTC).isoformat()
+
+        detection = {
+            "id": 68, "source": {"id": "fixture-audio", "displayName": "Fixture"},
+            "timestamp": iso(at), "beginTime": iso(at-4), "endTime": iso(at+8),
+            "commonName": "Great Spotted Woodpecker", "scientificName": "Dendrocopos major",
+            "confidence": 0.92, "clipName": "sound.flac",
+            "modelContributions": [{"modelName": "BirdNET", "modelVersion": "3.0"}],
+        }
+        audio_offline = threading.Event()
         far_requested = threading.Event()
         allow_far = threading.Event()
         paths = []
@@ -61,7 +85,27 @@ def main():
             def do_GET(self):
                 path = urlsplit(self.path).path
                 paths.append(path)
-                if path.startswith(PREFIX):
+                if path.startswith("/api/v2/"):
+                    if audio_offline.is_set():
+                        self.send_error(503)
+                        return
+                    if path in ("/api/v2/detections", "/api/v2/detections/68"):
+                        payload = {"data": [detection], "total": 1} if path.endswith("/detections") else detection
+                        data = json.dumps(payload).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                    if path == "/api/v2/media/audio":
+                        name = "sound.flac"
+                    elif path == "/api/v2/spectrogram/68":
+                        name = "sound.png"
+                    else:
+                        self.send_error(404)
+                        return
+                elif path.startswith(PREFIX):
                     name = path[len(PREFIX):]
                     if not re.fullmatch(r"(?:index\.m3u8|init-v1-a1\.mp4|seg-\d+-v1-a1\.m4s)", name):
                         self.send_error(404)
@@ -83,7 +127,7 @@ def main():
                     return
                 data = file.read_bytes()
                 mime = {".jpg": "image/jpeg", ".mp4": "video/mp4",
-                        ".m4s": "video/iso.segment", ".m3u8": "application/vnd.apple.mpegurl"}[file.suffix]
+                        ".flac": "audio/flac", ".png": "image/png", ".m4s": "video/iso.segment", ".m3u8": "application/vnd.apple.mpegurl"}[file.suffix]
                 self.send_response(200)
                 self.send_header("Content-Type", mime)
                 self.send_header("Content-Length", str(len(data)))
@@ -107,6 +151,9 @@ def main():
             "PERCH_YAWAMF_API_KEY": "",
             "PERCH_GO2RTC_URL": "",
             "PERCH_REPLAY_PROFILE": "",
+            "PERCH_BIRDNET_URL": f"http://127.0.0.1:{recorder.server_port}",
+            "PERCH_BIRDNET_SOURCE": "fixture-audio",
+            "PERCH_BIRDNET_IMPORT_FROM": iso(at-60),
         })
         store = Store(fixture / "journal.sqlite3")
         now = time.time()
@@ -221,6 +268,29 @@ def main():
                     expect(page.locator(".gallery-lightbox")).to_have_count(0)
                     assert not any(path.endswith("/clip.mp4") for path in paths)
                     print("Full-size gallery, side arrows, keyboard navigation and close passed", flush=True)
+                    page.locator(".perch-sidebar").get_by_text("Sounds", exact=True).click()
+                    listen = page.get_by_role("button", name="Listen to Great Spotted Woodpecker")
+                    expect(listen).to_be_visible()
+                    listen.click()
+                    player = page.get_by_label("Sound audio player")
+                    expect(player).to_be_visible()
+                    page.wait_for_function("() => {const a=document.querySelector('audio[aria-label=\"Sound audio player\"]');return a && a.readyState>=2 && a.duration>11;}")
+                    player.evaluate("(a) => a.pause()")
+                    spectrum = page.get_by_role("button", name="Seek through spectrogram")
+                    expect(spectrum.locator("img")).to_be_visible()
+                    page.wait_for_function("() => {const i=document.querySelector('img[alt=\"Frequency spectrogram of the recorded sound\"]');return i && i.complete && i.naturalWidth>0;}")
+                    rect = spectrum.bounding_box()
+                    spectrum.click(position={"x": rect["width"]*0.75, "y": rect["height"]/2})
+                    page.wait_for_function("() => {const a=document.querySelector('audio[aria-label=\"Sound audio player\"]');return a && !a.seeking && Math.abs(a.currentTime-9)<0.2;}")
+                    page.get_by_role("button", name="Save to favorites").click()
+                    expect(page.get_by_text("Audio preserved", exact=True)).to_be_visible()
+                    page.keyboard.press("Escape")
+                    audio_offline.set()
+                    page.get_by_role("checkbox", name="Favorites").check()
+                    expect(listen).to_be_visible()
+                    listen.click()
+                    page.wait_for_function("() => {const a=document.querySelector('audio[aria-label=\"Sound audio player\"]');return a && a.readyState>=2 && a.duration>11;}")
+                    print("Real FLAC playback, spectrogram seeking and saved audio with provider offline passed", flush=True)
                 except Exception:
                     page.screenshot(path="/tmp/perch-browser-failure.png", full_page=True)
                     raise
