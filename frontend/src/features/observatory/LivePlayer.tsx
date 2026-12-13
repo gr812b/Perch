@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Group, Text, Title } from '@mantine/core';
 
-type Connection = 'connecting' | 'live' | 'reconnecting' | 'unavailable';
+type Connection = 'connecting' | 'live' | 'reconnecting';
 
-/** Minimal receive-only fMP4 player. No arbitrary source or commands are sent to the recorder. */
+/** Receive-only fMP4 player. Never sends source URLs or recorder commands. */
 export function LivePlayer() {
   const ref = useRef<HTMLVideoElement>(null);
+  const failures = useRef(0);
   const [connection, setConnection] = useState<Connection>('connecting');
   const [attempt, retry] = useState(0);
   const [fallback, setFallback] = useState(false);
@@ -15,79 +16,103 @@ export function LivePlayer() {
     const video: HTMLVideoElement = element;
     const Media = window.MediaSource;
     const nativeHls = !!video.canPlayType('application/vnd.apple.mpegurl');
-    const mseSupported = !!Media && ['avc1.640033','avc1.64002A','avc1.640029','avc1.42001f'].some(codec => Media.isTypeSupported('video/mp4; codecs="'+codec+'"'));
-    // Safari's native HLS does not depend on desktop MediaSource support.
-    if (nativeHls || fallback || !mseSupported) {
-      let disposed=false;
-      let destroy=()=>{};
-      setConnection('connecting');
-      const failed=()=>{if(!disposed)setConnection('unavailable');};
-      const timer=window.setTimeout(failed,25000);
-      video.onplaying=()=>{clearTimeout(timer);setConnection('live');};
-      video.onerror=failed;
-      const url='/api/live-hls/stream.m3u8';
-      if(nativeHls){
-        video.src=url;
-        void video.play().catch(()=>{});
-      }else{
-        void import('hls.js').then(({default:Hls})=>{
-          if(disposed)return;
-          if(!Hls.isSupported()){failed();return;}
-          const hls=new Hls({liveSyncDurationCount:2,maxBufferLength:8,backBufferLength:10});
-          destroy=()=>hls.destroy();
-          hls.on(Hls.Events.ERROR,(_event,data)=>{if(data.fatal)failed();});
-          hls.loadSource(url);
-          hls.attachMedia(video);
-          hls.on(Hls.Events.MANIFEST_PARSED,()=>{void video.play().catch(()=>{});});
-        }).catch(failed);
-      }
-      return ()=>{
-        disposed=true;clearTimeout(timer);destroy();video.onplaying=null;video.onerror=null;
-        video.pause();video.removeAttribute('src');video.load();
-      };
-    }
+    const mseSupported = !!Media && ['avc1.640033', 'avc1.64002A', 'avc1.640029', 'avc1.42001f'].some(
+      codec => Media.isTypeSupported('video/mp4; codecs="' + codec + '"'));
+    // Prefer WebSocket MSE whenever supported, even if native HLS is also advertised.
+    const useHls = !mseSupported || fallback;
+    const mode = useHls ? 'HLS' : 'MSE';
     let disposed = false;
-    let retries = 0;
-    let cleanup: (() => void) | undefined;
-    let timer: number | undefined;
-    const connect = () => {
-      if (disposed) return;
-      setConnection(retries ? 'reconnecting' : 'connecting');
+    let failed = false;
+    let started = false;
+    let retryTimer: number | undefined;
+    let release = () => {};
+    let lastTime = 0;
+    let lastProgress = Date.now();
+    setConnection(failures.current ? 'reconnecting' : 'connecting');
+    console.debug('Perch live connecting:', mode);
+
+    const startup = window.setTimeout(() => fail('startup timeout'), 30000);
+    const heartbeat = window.setInterval(() => {
+      if (!started || video.paused || document.hidden) {
+        lastProgress = Date.now();
+        return;
+      }
+      if (video.currentTime !== lastTime) {
+        lastTime = video.currentTime;
+        lastProgress = Date.now();
+      } else if (Date.now() - lastProgress > 20000) fail('playback stalled');
+    }, 2000);
+
+    function stop() {
+      clearTimeout(startup);
+      clearInterval(heartbeat);
+      video.onplaying = null;
+      video.onerror = null;
+      release();
+      video.pause();
+      video.playbackRate = 1;
+      video.removeAttribute('src');
+      video.load();
+    }
+    function fail(reason: string) {
+      if (disposed || failed) return;
+      failed = true;
+      console.warn('Perch live ' + mode + ' failed:', reason);
+      stop();
+      failures.current++;
+      setConnection('reconnecting');
+      // A failed HLS session is disposable. Alternate transports when possible,
+      // with bounded backoff, rather than giving up or reusing a broken session.
+      retryTimer = window.setTimeout(() => {
+        if (disposed) return;
+        setFallback(mseSupported && !useHls);
+        retry(x => x + 1);
+      }, Math.min(10000, 1000 * 2 ** Math.min(failures.current - 1, 4)));
+    }
+    video.onplaying = () => {
+      if (disposed || failed) return;
+      started = true;
+      lastTime = video.currentTime;
+      lastProgress = Date.now();
+      clearTimeout(startup);
+      failures.current = 0;
+      setConnection('live');
+      console.debug('Perch live playing:', mode);
+    };
+    video.onerror = () => fail('video error ' + (video.error?.code ?? 'unknown'));
+
+    if (useHls) {
+      const url = '/api/live-hls/stream.m3u8';
+      if (nativeHls) {
+        video.src = url;
+        void video.play().catch(() => {});
+      } else {
+        void import('hls.js').then(({default: Hls}) => {
+          if (disposed || failed) return;
+          if (!Hls.isSupported()) { fail('HLS unsupported'); return; }
+          const hls = new Hls({liveSyncDurationCount: 2, maxBufferLength: 8, backBufferLength: 10});
+          release = () => hls.destroy();
+          hls.on(Hls.Events.ERROR, (_event, data) => {
+            if (data.fatal) fail(data.type + ': ' + data.details);
+          });
+          hls.on(Hls.Events.MANIFEST_PARSED, () => { void video.play().catch(() => {}); });
+          hls.attachMedia(video);
+          hls.loadSource(url);
+        }).catch(() => fail('HLS initialization'));
+      }
+    } else {
       const media = new Media();
       const object = URL.createObjectURL(media);
       let ws: WebSocket | undefined;
       let buffer: SourceBuffer | undefined;
       let queue: ArrayBuffer[] = [];
       let bytes = 0;
-      let failed = false;
-      let watchdog = window.setTimeout(() => fail(), 20000);
-      let lastPacket = Date.now();
       let firstBuffered = true;
-      const started = performance.now();
-      const heartbeat = window.setInterval(() => {
-        if (Date.now() - lastPacket > 20000) fail();
-      }, 5000);
-      const stop = () => {
-        failed = true;
-        clearTimeout(watchdog);
-        clearInterval(heartbeat);
+      release = () => {
         ws?.close();
         queue = [];
-        video.pause();
-        video.playbackRate = 1;
-        video.removeAttribute('src');
-        video.load();
         URL.revokeObjectURL(object);
       };
-      cleanup = stop;
-      function fail() {
-        if (failed || disposed) return;
-        stop();
-        if (++retries <= 4) {
-          setConnection('reconnecting');
-          timer = window.setTimeout(connect, Math.min(10000, 1000 * 2 ** retries));
-        } else setFallback(true);
-      }
       function drain() {
         if (!buffer || buffer.updating || failed || disposed) return;
         try {
@@ -96,7 +121,6 @@ export function LivePlayer() {
             const start = buffer.buffered.start(0);
             if (firstBuffered) {
               firstBuffered = false;
-              // An fMP4 stream can start on a nonzero media timeline.
               if (video.currentTime < start || video.currentTime >= end) video.currentTime = start;
               void video.play().catch(() => {});
             } else if (!video.paused && !video.seeking) {
@@ -104,12 +128,11 @@ export function LivePlayer() {
               if (lag > 4) video.currentTime = Math.max(start, end - 1);
               video.playbackRate = lag > 1.8 ? 1.05 : 1;
             }
-            // Keep a bounded rolling browser buffer, including if the viewer pauses.
             if (end - start > 60) { buffer.remove(start, end - 30); return; }
           }
           const next = queue.shift();
           if (next) { bytes -= next.byteLength; buffer.appendBuffer(next); }
-        } catch { fail(); }
+        } catch { fail('SourceBuffer append'); }
       }
       media.addEventListener('sourceopen', () => {
         if (disposed || failed) return;
@@ -119,42 +142,33 @@ export function LivePlayer() {
         ws.binaryType = 'arraybuffer';
         ws.onmessage = event => {
           if (disposed || failed) return;
-          lastPacket = Date.now();
           try {
             if (typeof event.data === 'string') {
               const message = JSON.parse(event.data);
-              if (buffer || message.type !== 'mse' || !Media.isTypeSupported(message.value)) { fail(); return; }
+              if (buffer || message.type !== 'mse' || !Media.isTypeSupported(message.value)) {
+                fail('unsupported MSE negotiation'); return;
+              }
               buffer = media.addSourceBuffer(message.value);
               buffer.mode = 'segments';
               buffer.addEventListener('updateend', drain);
-              buffer.addEventListener('error', fail);
+              buffer.addEventListener('error', () => fail('SourceBuffer error'));
             } else if (event.data instanceof ArrayBuffer && buffer) {
               queue.push(event.data); bytes += event.data.byteLength;
-              if (bytes > 24 * 1024 * 1024) { fail(); return; }
+              if (bytes > 24 * 1024 * 1024) { fail('buffer limit'); return; }
               drain();
-            } else fail();
-          } catch { fail(); }
+            } else fail('unexpected relay message');
+          } catch { fail('invalid MSE data'); }
         };
-        ws.onerror = fail; ws.onclose = fail;
-      }, { once: true });
+        ws.onerror = () => fail('WebSocket error');
+        ws.onclose = event => fail('WebSocket closed (' + event.code + ')');
+      }, {once: true});
       video.src = object;
-      video.onplaying = () => {
-        console.debug('Perch camera playing', Math.round(performance.now() - started), 'ms since connection attempt');
-        clearTimeout(watchdog);
-        retries = 0;
-        setConnection('live');
-      };
-      video.onerror = fail;
-      // Muted autoplay complies with normal browser autoplay rules; user can unmute.
       void video.play().catch(() => {});
-    };
-    connect();
+    }
     return () => {
       disposed = true;
-      if (timer !== undefined) clearTimeout(timer);
-      cleanup?.();
-      video.onplaying = null;
-      video.onerror = null;
+      if (retryTimer !== undefined) clearTimeout(retryTimer);
+      if (!failed) stop();
     };
   }, [attempt, fallback]);
   return <div className="live-player">
@@ -163,9 +177,9 @@ export function LivePlayer() {
       <Group gap="xs">
         <Text size="xs" c={connection === 'live' ? 'red.4' : 'dimmed'} role="status" className="camera-status">
           <span className={'camera-dot ' + (connection === 'live' ? 'is-live' : '')}/>
-          {connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : connection === 'reconnecting' ? 'Reconnecting' : 'Offline'}
+          {connection === 'live' ? 'Live' : connection === 'connecting' ? 'Connecting' : 'Reconnecting video'}
         </Text>
-        {connection === 'unavailable' && <Button size="compact-xs" variant="subtle" onClick={() => {setFallback(false);retry(x => x + 1);}}>Retry</Button>}
+        {connection === 'reconnecting' && <Button size="compact-xs" variant="subtle" onClick={() => {failures.current = 0;setFallback(false);retry(x => x + 1);}}>Retry now</Button>}
       </Group>
     </Group>
     <video className="live-frame" ref={ref} controls autoPlay muted playsInline poster="/api/preview" aria-label="Live camera video" />

@@ -346,6 +346,10 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
                 return httpx.Response(200, stream=httpx.ByteStream(
                     b'#EXTM3U\n#EXT-X-MAP:URI="init.mp4?id=AbCd1234"\n#EXTINF:0.5,\nsegment.m4s?id=AbCd1234&n=1'))
             assert request.url.path == "/api/hls/segment.m4s"
+            assert request.url.params["id"] == "AbCd1234"
+            if seen.count(request.url.path) == 1:
+                # A valid session can wait longer than go2rtc's first keyframe timeout.
+                return httpx.Response(404)
             return httpx.Response(200, stream=httpx.ByteStream(b"media"))
 
         app.state.upstream.client.close()
@@ -360,4 +364,4 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
         assert "/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1" in playlist.text
         assert client.get("/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1").content == b"media"
         assert client.get("/api/live-hls/hls/config.json?id=AbCd1234").status_code == 404
-        assert len(seen) == 3
+        assert len(seen) == 4
