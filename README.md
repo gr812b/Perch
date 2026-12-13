@@ -2,7 +2,7 @@
 
 Self-hosted bird observatory. Start with one outdoor camera and microphone, preserve source evidence, and build reliable visual encounters and separate acoustic observations.
 
-Current milestone: the standalone virtual camera, Frigate/go2rtc archive and YA-WAMF visual reference provider passed private lab checks. The first Perch observation core (persistent journal, original media access, owner corrections, secure live relay and web UI) is implemented for integration validation; not published or field-validated. See [observation core and acceptance runbook](docs/OBSERVATION_CORE.md), [roadmap](docs/ROADMAP.md), [gift requirements](docs/REQUIREMENTS.md) and [architecture](docs/ARCHITECTURE.md). The bounded capture commands below remain experimental, not the continuous recorder.
+Current milestone: the standalone virtual camera, Frigate/go2rtc archive and YA-WAMF visual reference provider passed private lab checks. The first Perch observation core (persistent journal, original media access, owner corrections, secure live relay and web UI) is implemented for integration validation; not published or field-validated. See [observation core and acceptance runbook](docs/OBSERVATION_CORE.md), [roadmap](docs/ROADMAP.md), [gift requirements](docs/REQUIREMENTS.md) and [architecture](docs/ARCHITECTURE.md). BirdNET-Go V3.0 passed initial continuous-stream lab checks; Perch imports acoustic observations independently. See [acoustic setup](docs/SOUNDS.md). The bounded capture commands below remain experimental, not the continuous recorder.
 
 Copy .env.example to .env for Compose configuration. Never commit camera credentials, recordings or secrets.
 
@@ -51,16 +51,16 @@ After these workflow changes are merged into the default branch, use GitHub Acti
 
 ## Containerized analysis experiment
 
-Copy the current docker-compose.yaml and .env.example (as .env) from main; pin the published image SHA in .env. Set IMAGE_TAG to that release's sha tag, set PERCH_UID and PERCH_GID to your host user IDs, and create ../../data/perch as your normal user (or set PERCH_DATA_DIR to an absolute path). Do not start the web service or Caddy until authentication exists.
+Copy compose.research.yaml and .env.example (as .env) from main into a separate research directory. The analysis image defaults to the validated research SHA; use PERCH_RESEARCH_TAG to select a different published research build, set PERCH_UID and PERCH_GID to your host user IDs, and create ../../data/perch as your normal user (or set PERCH_DATA_DIR to an absolute path). Do not start the web service or Caddy until authentication exists.
 
 ```sh
 mkdir -p ../../data/perch
-docker compose --profile test pull analysis simulator
-docker compose --profile test run --rm analysis
-docker compose --profile test stop simulator
+docker compose -f compose.research.yaml pull analysis simulator
+docker compose -f compose.research.yaml run --rm analysis
+docker compose -f compose.research.yaml stop simulator
 ```
 
-The first run downloads attributed demo clips and model weights, captures the simulated camera and runs YOLO, BioCLIP and BirdNET. Results and caches persist under docker/data/perch/ by default, separate from docker/compose/perch/. CPU/memory limits default to two cores and 5 GiB (first-run model initialization may need adjustment). No published host ports, no database, no model training and no automatic startup. The analysis image includes YOLO and OpenVINO, not RF-DETR; use the separate host experiment for that comparison. The demo uses an unpinned MediaMTX image; set a tested digest before a reproducible production deployment. The output is provisional and no model accuracy is implied.
+The first run downloads attributed demo clips and model weights, captures the simulated camera and runs YOLO, BioCLIP and BirdNET. Results and caches persist under docker/data/perch/ by default, separate from docker/compose/perch/. CPU/memory limits default to two cores and 5 GiB (first-run model initialization may need adjustment). No published host ports, no database, no model training and no automatic startup. The analysis image includes YOLO and OpenVINO, not RF-DETR; use the separate host experiment for that comparison. The demo uses MediaMTX 1.22.1 and is separate from the continuous recorder. The output is provisional and no model accuracy is implied.
 
 ## Deploy: only two files
 
