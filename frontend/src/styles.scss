@@ -299,3 +299,15 @@ body { background: var(--paper); color: var(--ink); }
 .live-stage:fullscreen,.live-stage.media-expanded { background:#090a0b; display:flex; align-items:center; justify-content:center; }
 .live-stage:fullscreen .live-frame,.live-stage.media-expanded .live-frame { width:100%; height:100%; max-height:100dvh; object-fit:contain; }
 @media (pointer:coarse) { .player-controls .mantine-ActionIcon-root { width:36px; height:36px; } }
+
+/* Live DVR uses the same in-player chrome, with a separate seek row. */
+.player-controls.has-rewind { flex-wrap:wrap; row-gap:0; padding-top:20px; }
+.live-rewind-track { flex:0 0 100%; display:flex; align-items:center; height:19px; }
+.live-rewind-track input { width:100%; margin:0; cursor:pointer; accent-color:#f4f4f4; height:16px; }
+.live-rewind-track input:disabled { opacity:.4; cursor:default; }
+.live-edge-button { display:flex; align-items:center; gap:5px; font:inherit; font-size:12px; font-weight:600; font-variant-numeric:tabular-nums; color:#fff; background:transparent; border:0; border-radius:4px; padding:6px; cursor:pointer; }
+.live-edge-button:hover,.live-edge-button:focus-visible { background:#ffffff20; }
+.live-edge-button:disabled { opacity:.5; cursor:default; }
+.live-edge-dot { width:8px; height:8px; border-radius:50%; background:#aaa; }
+.live-edge-button.is-current .live-edge-dot { background:#fa5252; }
+.live-frame,.dialog-video { cursor:pointer; }
