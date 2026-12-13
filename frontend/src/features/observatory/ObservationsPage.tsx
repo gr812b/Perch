@@ -49,7 +49,8 @@ function DayRows({day,filters,onOpen,onUnauthorized}:{day:string;filters:Filters
   </Paper>;
 }
 
-export function ObservationsPage({initialFavorites,onOpen,onUnauthorized,revision}:{
+export function ObservationsPage({initialFavorites,onOpen,onUnauthorized,revision,readOnly=false}:{
+  readOnly?:boolean;
   initialFavorites:boolean;onOpen:(item:Observation)=>void;onUnauthorized:()=>void;revision:number;
 }){
   const [species,setSpecies]=useState('');
@@ -84,7 +85,7 @@ export function ObservationsPage({initialFavorites,onOpen,onUnauthorized,revisio
       <Select label="Species" value={species} onChange={v=>setSpecies(v??'')} searchable data={[{value:'',label:'All species'},{value:'__unknown__',label:'Unknown bird'},...counts.filter(c=>c.species!=null).map(c=>({value:c.species!,label:c.species+' ('+c.captures+')'}))]}/>
       <TextInput type="date" label="Date" value={day} onChange={e=>setDay(e.currentTarget.value)}/>
       {day&&<Button variant="subtle" onClick={()=>setDay('')}>All dates</Button>}
-      <Checkbox label="Favorites" checked={favorites} onChange={e=>setFavorites(e.currentTarget.checked)} mb={9}/>
+      {!readOnly&&<Checkbox label="Favorites" checked={favorites} onChange={e=>setFavorites(e.currentTarget.checked)} mb={9}/>}
     </Group>
     <Group justify="space-between" mb="sm"><Text size="xs" c="dimmed">{days.length} days</Text><Button variant="subtle" color="gray" size="compact-sm" disabled={!expanded.size} onClick={()=>setExpanded(new Set())}>Collapse all</Button></Group>
     {error&&<Alert color="red" mb="md">Observation dates could not be loaded.</Alert>}
