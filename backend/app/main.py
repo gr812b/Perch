@@ -28,8 +28,11 @@ async def lifespan(app):
     app.state.upstream = upstream
     app.state.auth = Auth(store, settings)
     app.state.live_slots = asyncio.Semaphore(4)
-    app.state.warm_live = WarmLive(settings)
-    app.state.warm_live.start()
+    app.state.warm_streams = {quality: WarmLive(settings, camera)
+                              for quality, camera in settings.live_streams.items()}
+    app.state.warm_live = app.state.warm_streams['original']
+    for stream in app.state.warm_streams.values():
+        stream.start()
     app.state.sync = Sync(store, settings, upstream)
     app.state.sounds = Sounds(store, settings)
     app.state.sounds.start()
@@ -37,7 +40,7 @@ async def lifespan(app):
     try:
         yield
     finally:
-        await app.state.warm_live.close()
+        await asyncio.gather(*(stream.close() for stream in app.state.warm_streams.values()))
         app.state.sounds.close()
         app.state.sync.close()
 
