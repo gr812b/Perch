@@ -7,7 +7,7 @@ import re
 import zipfile
 from contextlib import closing
 from datetime import UTC, date, datetime, time, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field, model_validator
 from starlette.background import BackgroundTask
 
+from app.features.media_derivatives import Filmstrip
 from app.features.observation_provider import coverage
 from app.features.observation_store import Observation
 
@@ -674,6 +675,33 @@ def clip(oid: int, request: Request):
         return StreamingResponse(store.clip_chunks(oid, start, end-start), status_code=code,
                                  media_type="video/mp4", headers=headers)
     return relay(request, event_clip_path(item), {"video/mp4", "application/octet-stream"}, True)
+
+
+def derivative_source(request, oid, preserved):
+    item = get_observation(request, oid)
+    if item.camera != request.app.state.settings.camera:
+        raise HTTPException(404, "Camera unavailable")
+    if not preserved:
+        event_media_path(item, "clip.mp4")
+    return item
+
+
+@router.get("/journal/{oid}/filmstrip", dependencies=[Depends(auth)])
+def filmstrip(oid: int, request: Request, preserved: bool = False) -> Filmstrip:
+    item = derivative_source(request, oid, preserved)
+    data = request.app.state.derivatives.get(request.app.state, item, preserved)
+    return Filmstrip.model_validate_json(data)
+
+
+@router.get("/journal/{oid}/rendition", dependencies=[Depends(auth)], response_class=Response)
+def rendition(oid: int, request: Request, quality: Literal["hd", "sd"], preserved: bool = False):
+    item = derivative_source(request, oid, preserved)
+    data = request.app.state.derivatives.get(request.app.state, item, preserved, quality)
+    start, end, code = byte_range(request.headers.get("range"), len(data))
+    headers = {"Accept-Ranges": "bytes"}
+    if code == 206:
+        headers["Content-Range"] = f"bytes {start}-{end-1}/{len(data)}"
+    return Response(data[start:end], status_code=code, media_type="video/mp4", headers=headers)
 
 
 @router.post("/journal/{oid}/preserve-clip", dependencies=[Depends(mutation)])
