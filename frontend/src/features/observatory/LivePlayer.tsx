@@ -152,7 +152,7 @@ export function LivePlayer() {
         void import('hls.js').then(({default: Hls}) => {
           if (disposed || failed) return;
           if (!Hls.isSupported()) { fail('HLS unsupported'); return; }
-          const hls = new Hls({liveSyncDurationCount: 2, maxBufferLength: 8, backBufferLength: 10});
+          const hls = new Hls({liveSyncDurationCount: 3, maxBufferLength: 12, backBufferLength: 10});
           release = () => hls.destroy();
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal) fail(data.type + ': ' + data.details);
@@ -190,8 +190,9 @@ export function LivePlayer() {
               requestPlay();
             } else if (!video.paused && !video.seeking) {
               const lag = end - video.currentTime;
-              if (lag > 2.5 && !queue.length) video.currentTime = Math.max(start, end - 0.5);
-              video.playbackRate = lag > 1.5 ? 1.1 : 1;
+              // Prefer a few seconds of resilience to constant live-edge seeks.
+              if (lag > 8 && !queue.length) video.currentTime = Math.max(start, end - 3.5);
+              video.playbackRate = lag > 5 ? 1.03 : 1;
             }
             if (end - start > 60) { buffer.remove(start, end - 30); return; }
           }
