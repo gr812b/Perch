@@ -234,7 +234,7 @@ class WarmLive:
                     while True:
                         data = await asyncio.wait_for(source.recv(), 20)
                         if not isinstance(data, bytes):
-                            raise ValueError("Unexpected MSE message")
+                            raise TypeError("Unexpected MSE message")
                         for packet, sync in fragments(data, track):
                             now = time.monotonic()
                             self.cache.add(packet, sync, now)
