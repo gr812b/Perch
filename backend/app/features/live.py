@@ -8,6 +8,8 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 
+from .warm_live import ViewerTimeline
+
 router = APIRouter()
 log = logging.getLogger("uvicorn.error.perch.live")
 
@@ -80,13 +82,15 @@ async def live(socket: WebSocket):
             await asyncio.wait_for(socket.send_bytes(init), 5)
             log.info("Live MSE subscriber warm start: %.0fms, %s cached fragments",
                      (time.monotonic() - started) * 1000, len(packets))
+            timeline = ViewerTimeline()
             for batch in startup_batches(packets):
                 if watcher.done() or not await authorized():
                     code = 1008 if not watcher.done() else 1000
                     return
-                await asyncio.wait_for(socket.send_bytes(batch), 5)
+                await asyncio.wait_for(socket.send_bytes(timeline.rebase(batch)), 5)
             del packets
-            log.info("Live MSE initial burst sent: %.0fms", (time.monotonic() - started) * 1000)
+            log.info("Live MSE initial burst sent: %.0fms; track decode origins (ticks): %s",
+                     (time.monotonic() - started) * 1000, timeline.origins)
             while True:
                 packet = await receive_or_close(asyncio.wait_for(viewer.receive(), 10))
                 if packet is None:
@@ -95,10 +99,10 @@ async def live(socket: WebSocket):
                 if not await authorized():
                     code = 1008
                     break
-                await asyncio.wait_for(socket.send_bytes(packet), 5)
+                await asyncio.wait_for(socket.send_bytes(timeline.rebase(packet)), 5)
         except WebSocketDisconnect:
             pass
-        except (OSError, TimeoutError, RuntimeError) as exc:
+        except (OSError, TimeoutError, RuntimeError, ValueError) as exc:
             log.warning("Live MSE relay failed: %s", type(exc).__name__)
             code = 1011
         finally:
