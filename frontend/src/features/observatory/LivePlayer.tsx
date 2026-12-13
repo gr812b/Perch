@@ -139,6 +139,7 @@ export function LivePlayer() {
     }
     video.onplaying = () => {
       if (disposed || failed) return;
+      const wasStarted=started;
       started = true;
       setResolution(video.videoHeight);
       setNeedsPlay(false);
@@ -147,7 +148,7 @@ export function LivePlayer() {
       clearTimeout(startup);
       failures.current = 0;
       setConnection('live');
-      timing('playing');
+      if(!wasStarted)timing('playing');
     };
     video.onerror = () => fail('video error ' + (video.error?.code ?? 'unknown'));
     video.addEventListener('play', resumedByGesture);
