@@ -1,1 +1,1 @@
-Release PR #23: username/password login and configured guest access on replay sites.
+Release username login with corrected replay settings integration fixture (028e8dacf8bb).
