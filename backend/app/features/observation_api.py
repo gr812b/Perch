@@ -42,6 +42,7 @@ def mutation(request: Request):
 
 
 class Login(BaseModel):
+    username: str | None = Field(default=None, min_length=1, max_length=64)
     role: Literal["owner", "admin", "guest"] = "owner"
     password: str = Field(min_length=1, max_length=1024)
 
@@ -70,10 +71,20 @@ def session(request: Request) -> Session:
 @router.post("/session")
 def login(body: Login, request: Request, response: Response) -> Session:
     a = request.app.state.auth
-    a.login(request, response, body.password, body.role)
-    return Session(authenticated=True, configured=bool(a.versions), role=body.role,
+    # The username selects credentials, never privileges. The role returned
+    # comes only from a successful server-side password verification.
+    account = body.role
+    if body.username is not None:
+        account = {"dad": "owner", "owner": "owner", "admin": "admin", "guest": "guest"}.get(
+            body.username.strip().lower()
+        )
+        if account is None:
+            a.csrf(request)
+            raise HTTPException(401, "Invalid username or password")
+    a.login(request, response, body.password, account)
+    return Session(authenticated=True, configured=bool(a.versions), role=account,
                    accounts=list(a.versions),
-                   sharing_allowed=body.role != "guest" and not request.app.state.settings.replay_profile)
+                   sharing_allowed=account != "guest" and not request.app.state.settings.replay_profile)
 
 
 @router.delete("/session")
