@@ -100,6 +100,13 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   expect(player.getAttribute('src')).toBe('/api/journal/7/clip');
   const save=screen.getByRole('button',{name:'Save frame'}) as HTMLButtonElement;
   expect(save.disabled).toBe(true);
+  const play=vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined);
+  const playButton=screen.getByRole('button',{name:'Play recording'}) as HTMLButtonElement;
+  expect(playButton.disabled).toBe(true);
+  fireEvent.click(playButton);
+  fireEvent.click(player);
+  fireEvent.keyDown(player,{key:' ',code:'Space'});
+  expect(play).not.toHaveBeenCalled();
   expect(screen.queryByRole('button',{name:'Save cover'})).toBeNull();
   expect(document.querySelectorAll('video')).toHaveLength(1);
   Object.defineProperties(player,{duration:{value:60},readyState:{value:2,configurable:true},paused:{value:true},seeking:{value:false,configurable:true},videoWidth:{value:1920},videoHeight:{value:1080}});
@@ -108,7 +115,7 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   await waitFor(()=>expect(document.querySelectorAll('.frame-track-cell img')).toHaveLength(8));
   expect(document.querySelectorAll('video')).toHaveLength(1);
   const controls=screen.getByRole('group',{name:'Recording controls'});
-  const play=vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined);
+  expect(playButton.disabled).toBe(false);
   fireEvent.click(player);
   expect(play).toHaveBeenCalledTimes(1);
   fireEvent.keyDown(player,{key:' ',code:'Space'});
@@ -123,7 +130,12 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   player.currentTime=12.5;
   fireEvent.seeking(player);
   expect(save.disabled).toBe(true);
+  expect(playButton.disabled).toBe(true);
+  fireEvent.click(player);
+  fireEvent.keyDown(player,{key:' ',code:'Space'});
+  expect(play).toHaveBeenCalledTimes(2);
   fireEvent.seeked(player);
+  expect(playButton.disabled).toBe(false);
   expect(save.disabled).toBe(false);
   expect(screen.getByRole('button',{name:'Save frame'})).toBe(save);
   fireEvent.click(save);
