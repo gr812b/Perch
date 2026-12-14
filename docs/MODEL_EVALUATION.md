@@ -77,3 +77,47 @@ Potential contribution: evaluating resource-aware temporal inference against eco
 - [BirdNET-Go](https://github.com/tphakala/birdnet-go): candidate acoustic production provider; validate model, license, timestamps and resource requirements.
 
 Use Frigate as recording foundation, YA-WAMF as provisional reference/provider, Perch as gift application and independent research. No third-party deployment or API integration tested yet.
+
+
+## Post-gift research backlog (2026-12-14)
+
+This section preserves deferred directions from the Christmas milestone discussion. The [roadmap](ROADMAP.md) owns prioritization; the earlier sections retain the candidate literature, evaluation methodology and actual hypotheses. Nothing below is an established result or a commitment to implement it immediately. The gift is the stable user-facing application; Perch's experimental engine and admin laboratory are independent workstreams.
+
+### Visual provider independence
+
+Retain Frigate/go2rtc as sole continuous recording and live-stream owner, and BirdNET-Go V3.0 as independent acoustic provider. YA-WAMF is a provisional visual reference, not a permanent dependency. Start with existing `backend/app/features/analyze.py`, `benchmark.py`, `ingest.py`, provider/store modules and `compose.research.yaml` rather than duplicating the NVR. Run independent inference over the same native archive/restream, persist run/version and raw results, compare against YA-WAMF AND labeled continuous intervals, then deliberately select production provider with rollback. Preserve existing observations and owner/admin personal data; avoid duplicate visits from shadow results.
+
+### Experimental matrix
+
+| Direction | Candidate methods / question |
+|---|---|
+| Detector and resolution | YOLOv8n and YOLO11n/s/m/l, RF-DETR, MegaDetector, feeder/wildlife-specific models; compare full-frame resized, native-resolution ROI, overlapping SAHI tiles and hybrid coarse-to-fine. A 4K source retains fine details even when a detector runs on lower-resolution inputs. |
+| Compute optimization | CPU thread/input-size/sampling sweeps, OpenVINO, Intel iGPU hardware decoding/inference if supported; measure sustained mixed-service load, backlog, memory, latency and CPU time per recorded hour. Keep original archive intact. |
+| Association and temporal reconstruction | Center displacement, containment suppression, low-score association (ByteTrack), BoT-SORT, appearance embeddings, optical flow, Kalman filtering, short-gap/occlusion recovery, offline smoothing with future frames. Separate detected vs inferred presence and uncertainty. |
+| Adaptive compute | Sparse baseline detection, inexpensive higher-frequency tracking, event/uncertainty-driven sampling, ROI refinement, escalation to stronger models, quality-based species classification. Background/motion cues are soft evidence, not mandatory gates that erase stationary birds. Compare at equal resource budget and equal ecological accuracy. |
+| Species recognition | BioCLIP 2/2.5, DINOv2-based alternatives, best crop, voting, quality/diversity weighting, embedding pooling, attention across multiple views. Use original-resolution crops, soft regional/seasonal priors, unknown/out-of-list rejection and calibrated uncertainty; correlated frames are not independent votes. |
+| Site adaptation | Learn stable branches, feeder zones, occlusions, apparent sizes and backgrounds; active learning on disagreements/uncertain events PLUS randomly sampled negatives. Compare site-trained/fine-tuned models on held-out days/seasons; optional consented GPU training rental, local CPU inference remains default. |
+| Individual identity | Separate track identity, short-occlusion re-ID and cross-day recognition; MegaDescriptor, WildFusion, appearance galleries, open-set rejection and independent known-identity ground truth. CHIRP rings supply labels in that dataset, not proof of unmarked backyard identities. |
+| Behavior and interactions | Feeding, perching, flight, grooming, displacement, simultaneous visits, social/co-occurrence and succession graphs. Establish behavior labels and uncertainty; no claim of social relationships merely from proximity. |
+| Audio-visual fusion | Align clocks, inspect calls against visible encounters, explore soft acoustic evidence for species inference and localization only with appropriate validation. Heard and seen records remain separate absent evidence of association. |
+| Spatial and environmental ecology | Image-space animal-seconds/occupancy, zones, visit duration/count and simultaneous abundance, activity versus temperature, snow, precipitation, daylight, season, migration. Record observation effort, confounders and gaps. Camera calibration may support physical distances/sizes/velocities only where geometry permits. |
+| Discovery and reanalysis | Novelty/rare-event candidates from behavior or appearance embeddings; retrospectively rerun new models over the same protected historical footage. Maintain versioned provenance, never silently overwrite old evidence or treat outliers as verified rare events. |
+
+### Data and reproducibility
+
+Keep the dataset candidates listed above (CHIRP, FBD-SV-2024, SMOT4SB, NABirds, Sapsucker Woods); also investigate BirdBox, action-recognition/feeder datasets and longer realistic backyard sequences, with terms and provenance verified before use. Existing native CHIRP replay is an integration tool, not representative Ottawa field accuracy. Keep real production and simulated sites separate. Preserve a rolling continuous archive where consent and measured capacity allow, not just detected clips; select protected samples including random empty/negative windows, difficult events, multiple animals, changing weather/light and provider disagreements. Split by encounter/day/site, avoid adjacent-frame leakage, document potential pretraining overlap and use source checksums/time mappings. Do not redistribute private or restricted footage without permission.
+
+Initial Dec 8 cardinal benchmark (see [experiment log](EXPERIMENTS.md)): YOLOv8n 23/28 detected frames at 6.85 sampled FPS; YOLO11n 28/28 at 6.95; YOLO11s 28/28 at 5.05, no duplicate-box frames but three tracks for one bird. BioCLIP 2 ranked the correct cardinal first against six candidate species on four correlated crops. These are one-clip observations, not validated general accuracy or sustained 4K throughput. Stronger frame detection does not establish better visit measurements.
+
+### Perch Laboratory (admin-only concept)
+
+Keep Dad's everyday UI and Guest read-only view free of experimental controls. The admin role exists; the research interface does not yet.
+
+- Archive interval/replay selection, bounded jobs with resource limits/cancellation and explicit model/configuration/version selection; compare multiple algorithms on identical footage.
+- Run registry and source manifests, metrics and compute-vs-accuracy/Pareto plots, latency/backlog/CPU/RAM/disk/coverage diagnostics.
+- Synchronized original video, raw detection boxes/scores, track trajectories, inferred gaps, competing species labels, confidence distributions and model disagreements.
+- Annotation/review tools for missed visits, false positives, negatives, corrections, ambiguous species and identity hypotheses; active-learning queue plus unbiased random audits.
+- Per-species/encounter confusion, duration/count bias and occupancy heatmaps, visit timing, simultaneous birds, acoustic spectrograms and audio/video timestamp comparison, optional behavior and environmental views.
+- Retrospective analysis of archived footage with immutable prior evidence and explicit promotion/rollback. Experimental inference must not alter Dad's favorites, notes, gallery or production provider automatically.
+
+Use the metric definitions above and [product acceptance targets](REQUIREMENTS.md). Do not fabricate measurements or infer population size from unvalidated clusters. Strong candidates are resource-aware temporal inference and allocation of compute by expected reduction in ecological measurement uncertainty; neither is a novelty claim. Validate against independent held-out data and comparable baselines before asserting improvements.
