@@ -33,7 +33,10 @@ export function PlayerControls({video,quality,qualities,onQuality,onFullscreen,o
   const [muted,setMuted]=useState(live);
   const [rewind,setRewind]=useState<{start:number;end:number;edge:number;position:number}|null>(null);
   const toggleRef=useRef(onToggle);toggleRef.current=onToggle;
+  const readyRef=useRef(ready);readyRef.current=ready;
   function toggle(v:HTMLVideoElement){
+    // A running video can still be paused during a stall; never start an unready recording.
+    if(!live&&!readyRef.current&&(v.paused||v.ended))return;
     toggleRef.current?.(v);
     if(v.paused||v.ended)void v.play().catch(()=>{});else v.pause();
   }
@@ -72,7 +75,7 @@ export function PlayerControls({video,quality,qualities,onQuality,onFullscreen,o
   const behind=rewind?Math.max(0,rewind.edge-rewind.position):0;
   return <div className={'player-controls'+(live?' has-rewind':'')} role="group" aria-label={live?'Live video controls':'Recording controls'}>
     {live&&<div className="live-rewind-track"><input type="range" aria-label="Live rewind timeline" aria-valuetext={rewind?behind>1?formatDelay(behind)+' behind live':'Live':'Rewind unavailable'} min={rewind?.start??0} max={rewind?.edge??0} step="any" disabled={!rewind||rewind.edge<=rewind.start} value={rewind?Math.max(rewind.start,Math.min(rewind.edge,rewind.position)):0} onChange={e=>{const at=Number(e.currentTarget.value);onLiveSeek?.(at,false);setRewind(old=>old?{...old,position:at}:old);}}/></div>}
-    <Tooltip label={playing?'Pause':'Play'}><ActionIcon variant="transparent" aria-label={playing?(live?'Pause live video':'Pause recording'):(live?'Play live video':'Play recording')} onClick={()=>{const v=video.current;if(v)toggle(v);}}>{playing?<IconPlayerPause size={19}/>:<IconPlayerPlay size={19}/>}</ActionIcon></Tooltip>
+    <Tooltip label={playing?'Pause':ready||live?'Play':'Loading recording'}><ActionIcon variant="transparent" disabled={!live&&!ready&&!playing} aria-label={playing?(live?'Pause live video':'Pause recording'):(live?'Play live video':'Play recording')} onClick={()=>{const v=video.current;if(v)toggle(v);}}>{playing?<IconPlayerPause size={19}/>:<IconPlayerPlay size={19}/>}</ActionIcon></Tooltip>
     {onStep&&<><Tooltip label="Previous frame"><ActionIcon variant="transparent" aria-label="Previous frame" disabled={!ready||position<=0} onClick={()=>onStep(-1)}><IconPlayerSkipBack size={18}/></ActionIcon></Tooltip>
       <Tooltip label="Next frame"><ActionIcon variant="transparent" aria-label="Next frame" disabled={!ready||position>=duration-.001} onClick={()=>onStep(1)}><IconPlayerSkipForward size={18}/></ActionIcon></Tooltip></>}
     <Tooltip label={muted?'Unmute':'Mute'}><ActionIcon variant="transparent" aria-label={muted?(live?'Unmute live video':'Unmute recording'):(live?'Mute live video':'Mute recording')} onClick={()=>{const v=video.current;if(v){if(v.volume===0)v.volume=1;v.muted=!muted;setMuted(v.muted);}}}>{muted?<IconVolumeOff size={19}/>:<IconVolume size={19}/>}</ActionIcon></Tooltip>
