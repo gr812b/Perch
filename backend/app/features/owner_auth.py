@@ -22,7 +22,7 @@ class Auth:
         self.store, self.settings = store, settings
         self.encoded = settings.password_hash
         self.passwords = {"owner": self.encoded, "admin": settings.admin_password_hash,
-                          "guest": settings.guest_password_hash if not settings.replay_profile else ""}
+                          "guest": settings.guest_password_hash}
         self.versions = {role: hashlib.sha256((encoded if role == "owner" else role + ":" + encoded).encode()).hexdigest()
                          for role, encoded in self.passwords.items() if encoded}
         self.lock = threading.Lock()
