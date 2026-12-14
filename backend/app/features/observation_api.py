@@ -43,7 +43,7 @@ def mutation(request: Request):
 
 class Login(BaseModel):
     username: str | None = Field(default=None, min_length=1, max_length=64)
-    role: Literal["owner", "admin", "guest"] = "owner"
+    role: Literal["owner", "admin", "guest"] | None = None
     password: str = Field(min_length=1, max_length=1024)
 
 
@@ -73,7 +73,7 @@ def login(body: Login, request: Request, response: Response) -> Session:
     a = request.app.state.auth
     # The username selects credentials, never privileges. The role returned
     # comes only from a successful server-side password verification.
-    account = body.role
+    account = body.role or "owner"
     if body.username is not None:
         account = {"dad": "owner", "owner": "owner", "admin": "admin", "guest": "guest"}.get(
             body.username.strip().lower()
