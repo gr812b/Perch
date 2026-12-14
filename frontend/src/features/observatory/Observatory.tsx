@@ -20,7 +20,7 @@ export function Observatory(){
   const [allowShare,setAllowShare]=useState(false);
   const [password,setPassword]=useState('');
   const [account,setAccount]=useState<Account>('owner');
-  const [accounts,setAccounts]=useState<Account[]>(['owner']);
+  const [username,setUsername]=useState('');
   const guest=account==='guest';
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -37,8 +37,7 @@ export function Observatory(){
       const r=await api.GET('/api/session');
       if(!r.data)throw new Error();
       setAllowShare(!!r.data.sharing_allowed);
-      const options=r.data.accounts??['owner'];setAccounts(options);
-      setAccount(r.data.role??options[0]??'owner');
+      setAccount(r.data.role??'owner');
       setSession(!r.data.configured?'unconfigured':r.data.authenticated?'signed-in':'signed-out');
     }catch{setSession('error');}
   },[]);
@@ -46,10 +45,10 @@ export function Observatory(){
   async function login(event:FormEvent){
     event.preventDefault();setBusy(true);setError('');
     try{
-      const r=await api.POST('/api/session',{body:{password,role:account},headers:mutation});
+      const r=await api.POST('/api/session',{body:{username:username.trim(),password},headers:mutation});
       if(!r.data?.authenticated)throw new Error();
-      setAllowShare(!!r.data.sharing_allowed);setAccount(r.data.role??account);setPassword('');setTab('Today');setInitialFavorites(false);setSession('signed-in');
-    }catch{setError('Could not sign in. Check your password.');}
+      setAllowShare(!!r.data.sharing_allowed);setAccount(r.data.role??'owner');setPassword('');setTab('Today');setInitialFavorites(false);setSession('signed-in');
+    }catch{setError('Could not sign in. Check your username and password.');}
     finally{setBusy(false);}
   }
   async function logout(){
@@ -77,7 +76,7 @@ export function Observatory(){
   }
   if(session!=='signed-in')return <main className="perch-shell login-shell">
     <span className="eyebrow">Your backyard observatory</span><h1>Perch</h1>
-    {session==='loading'?<p>Checking connection…</p>:session==='unconfigured'?<p>The owner has not configured access yet.</p>:session==='error'?<><p>Unable to connect.</p><button onClick={()=>void checkSession()}>Retry</button></>:<form onSubmit={login}>{accounts.length>1&&<label>Account<select aria-label="Account" value={account} onChange={e=>{setAccount(e.target.value as Account);setPassword('');setError('');}}>{accounts.map(a=><option key={a} value={a}>{accountLabel[a]}</option>)}</select></label>}<label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy}>Sign in</button></form>}
+    {session==='loading'?<p>Checking connection…</p>:session==='unconfigured'?<p>The owner has not configured access yet.</p>:session==='error'?<><p>Unable to connect.</p><button onClick={()=>void checkSession()}>Retry</button></>:<form onSubmit={login}><label>Username<input type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={e=>{setUsername(e.target.value);setError('');}} required maxLength={64}/></label><label>Password<input type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy||!username.trim()||!password}>Sign in</button></form>}
     {error&&<p role="alert" className="error">{error}</p>}
   </main>;
   const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Sounds',label:'Sounds',icon:IconMusic},{tab:'Gallery',label:'Gallery',icon:IconHeart},{tab:'Explore',label:'Statistics',icon:IconChartBar}] as const;
