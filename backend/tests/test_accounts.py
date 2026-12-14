@@ -138,6 +138,19 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
 
         monkeypatch.setenv("PERCH_REPLAY_PROFILE", "restricted-test")
         app.state.auth = Auth(app.state.store, Settings())
-        assert "guest" not in client.get("/api/session").json()["accounts"]
+        assert "guest" in client.get("/api/session").json()["accounts"]
+        for username, password, expected in (
+            ("Dad", "owner-only", "owner"),
+            (" ADMIN ", "admin-only", "admin"),
+            ("guest", "new-guest-only", "guest"),
+        ):
+            response = client.post("/api/session", headers=headers,
+                                   json={"username":username,"password":password})
+            assert response.status_code == 200
+            assert response.json()["role"] == expected
+            assert not response.json()["sharing_allowed"]
+        assert client.get("/api/gallery").status_code == 403
         assert client.post("/api/session", headers=headers,
-                           json={"role":"guest","password":"new-guest-only"}).status_code == 401
+                           json={"username":"guest","password":"owner-only"}).status_code == 401
+        assert client.post("/api/session", headers=headers,
+                           json={"username":"unknown","password":"owner-only"}).status_code == 401
