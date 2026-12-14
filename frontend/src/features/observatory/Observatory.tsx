@@ -86,7 +86,7 @@ export function Observatory(){
       <Group gap="xs" mb="xl"><img src="/perch.svg" width={29} height={29} alt=""/><Title order={2} size="h3">Perch</Title></Group>
       <AppShell.Section grow><Stack gap={3}>{navItems.filter(item=>!guest||item.tab!=='Gallery').map(item=><NavLink key={item.tab} label={item.label} active={tab===item.tab} leftSection={<item.icon size={19} stroke={1.7}/>} onClick={()=>{if(item.tab!=='Journal')setInitialFavorites(false);setTab(item.tab);close();setNavOpen(false);setError('');}}/>)}</Stack>
       </AppShell.Section>
-      <AppShell.Section>{account!=='owner'&&<Text size="xs" c="dimmed" ta="center" mb="sm">{accountLabel[account]} account</Text>}<Text size="xs" c="dimmed" ta="center" mb="sm">Made for Dad, by Kai.<br/>Christmas 2026</Text><Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={()=>void logout()}>Sign out</Button></AppShell.Section>
+      <AppShell.Section>{account!=='owner'&&<Text size="xs" c="dimmed" ta="center" mb="sm">{accountLabel[account]} account</Text>}{account==='owner'&&<Text size="xs" c="dimmed" ta="center" mb="sm">Made for Dad, by Kai.<br/>Christmas 2026</Text>}<Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={()=>void logout()}>Sign out</Button></AppShell.Section>
     </AppShell.Navbar>
     <AppShell.Main>
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
