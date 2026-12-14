@@ -137,6 +137,8 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
         validate(path)
 
         monkeypatch.setenv("PERCH_REPLAY_PROFILE", "restricted-test")
+        # The running API retains its startup settings independently of Auth.
+        monkeypatch.setattr(app.state.settings, "replay_profile", "restricted-test")
         app.state.auth = Auth(app.state.store, Settings())
         assert "guest" in client.get("/api/session").json()["accounts"]
         for username, password, expected in (
