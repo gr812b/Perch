@@ -1,4 +1,4 @@
-"""Exercise the live cache with real compressed H264 fragments over a websocket."""
+"""Exercise the live cache with real compressed H264 and HEVC fragments over a websocket."""
 import asyncio
 import json
 import struct
@@ -6,6 +6,7 @@ import subprocess
 import time
 from types import SimpleNamespace
 
+import pytest
 from websockets.asyncio.server import serve
 
 from app.features.warm_live import (
@@ -18,12 +19,21 @@ from app.features.warm_live import (
 )
 
 
-def test_warm_live_shares_keyframe_aligned_media_and_invalidates_on_disconnect(tmp_path):
+@pytest.mark.parametrize(("encoder", "codec", "encoder_args"), [
+    ("libx264", "avc1.42c00a", ["-g", "10", "-sc_threshold", "0"]),
+    ("libx265", "hvc1.1.6.L153.B0", [
+        "-tag:v", "hvc1", "-x265-params",
+        "keyint=10:min-keyint=10:scenecut=0:bframes=0:pools=1:frame-threads=1:log-level=error",
+    ]),
+])
+def test_warm_live_shares_keyframe_aligned_media_and_invalidates_on_disconnect(
+    tmp_path, encoder, codec, encoder_args,
+):
     movie = tmp_path / "live.mp4"
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
-        "-t", "2.2", "-an", "-c:v", "libx264", "-preset", "ultrafast", "-threads", "1",
-        "-g", "10", "-sc_threshold", "0",
+        "-t", "2.2", "-an", "-c:v", encoder, "-preset", "ultrafast", "-threads", "1",
+        *encoder_args,
         "-movflags", "+empty_moov+frag_every_frame+default_base_moof", str(movie),
     ], check=True)
     data = movie.read_bytes()
@@ -43,8 +53,12 @@ def test_warm_live_shares_keyframe_aligned_media_and_invalidates_on_disconnect(t
         async def upstream(ws):
             nonlocal connections
             connections += 1
-            assert json.loads(await ws.recv())["type"] == "mse"
-            await ws.send(json.dumps({"type": "mse", "value": 'video/mp4; codecs="avc1.42c00a"'}))
+            offer = json.loads(await ws.recv())
+            assert offer["type"] == "mse"
+            # go2rtc selects compatible video by codec family. An AAC-only match
+            # cannot initialize the video cache, as with the native HEVC camera.
+            assert any(c.split(".")[0] == codec.split(".")[0] for c in offer["value"].split(","))
+            await ws.send(json.dumps({"type": "mse", "value": f'video/mp4; codecs="{codec}"'}))
             await ws.send(init)
             # Like go2rtc's initial WriteBuffer, one message may contain many fragments.
             await ws.send(b"".join(packet for packet, _ in packets[:13]))
@@ -62,7 +76,7 @@ def test_warm_live_shares_keyframe_aligned_media_and_invalidates_on_disconnect(t
                 await asyncio.wait_for(first_batch.wait(), 5)
                 one, mime, initial, cached = await asyncio.wait_for(live.subscribe(), 5)
                 two, _, _, same = await asyncio.wait_for(live.subscribe(), 5)
-                assert initial == init and mime.startswith("video/mp4;")
+                assert initial == init and mime == f'video/mp4; codecs="{codec}"'
                 assert cached == same == tuple(packet for packet, _ in packets[10:13])
                 assert connections == 1
                 advance.set()

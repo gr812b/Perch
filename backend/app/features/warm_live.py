@@ -266,7 +266,9 @@ class WarmLive:
                 async with connect(target, open_timeout=5, close_timeout=2, max_size=MAX_PACKET,
                                    max_queue=4, proxy=None) as source:
                     await source.send(json.dumps({
-                        "type": "mse", "value": "avc1.640033,avc1.64002A,avc1.640029,avc1.42001f,mp4a.40.2"
+                        "type": "mse",
+                        "value": ("avc1.640033,avc1.64002A,avc1.640029,avc1.42001f,"
+                                  "hvc1.1.6.L153.B0,mp4a.40.2")
                     }))
                     message = json.loads(await asyncio.wait_for(source.recv(), 15))
                     mime = message.get("value")
