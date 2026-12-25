@@ -90,6 +90,7 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
         assert client.post("/api/gallery/export", headers=headers,
                            json={"ids": [owner_photo]}).status_code == 404
         assert client.get("/api/sounds?favorite=true").json()["items"] == []
+        assert client.get("/api/sounds/days?favorite=true&timezone=UTC").json()["days"] == []
         assert client.get(base+"/evidence").json()["annotations"] == []
         assert client.patch(base, headers=headers, json={"title":"Admin title","note":"Admin note",
                                                          "favorite":True}).status_code == 200
@@ -98,6 +99,7 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
         assert client.get("/api/journal?favorite=true").json()["items"][0]["title"] == "Admin title"
         assert client.patch("/api/sounds/1", headers=headers, json={"favorite":True}).status_code == 200
         assert client.get("/api/sounds?favorite=true").json()["items"][0]["favorite"]
+        assert client.get("/api/sounds/days?favorite=true&timezone=UTC").json()["days"] == [{"day": "1970-01-01", "detections": 1}]
         cover = {"jpeg":jpeg,"thumbnail":jpeg,"clip_offset":1,"source":"clip"}
         assert client.post(base+"/photo", headers=headers, json=cover).status_code == 200
         admin = client.post(base+"/gallery", headers=headers, json={**cover, "source":"clip"})
@@ -114,6 +116,7 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
         assert client.get("/api/journal?favorite=true").json()["items"] == []
         assert client.get("/api/journal-days", params=date_query).json() == []
         assert client.get("/api/sounds?favorite=true").json()["items"] == []
+        assert client.get("/api/sounds/days?favorite=true&timezone=UTC").json()["days"] == []
         assert not client.get("/api/sounds").json()["items"][0]["favorite"]
         assert client.get("/api/statistics", params={"day":"1970-01-01","timezone":"UTC"}).json()["timeline"][0]["title"] is None
         for url in ("/api/gallery", f"/api/gallery/{owner_photo}/image",
@@ -137,6 +140,7 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
         assert client.get("/api/gallery").json()["items"][0]["id"] == owner_photo
         assert client.get(f"/api/gallery/{admin_photo}/image").status_code == 404
         assert client.get("/api/sounds?favorite=true").json()["items"][0]["favorite"]
+        assert client.get("/api/sounds/days?favorite=true&timezone=UTC").json()["days"] == [{"day": "1970-01-01", "detections": 1}]
         validate(path)
 
         monkeypatch.setenv("PERCH_REPLAY_PROFILE", "restricted-test")

@@ -1,17 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Loader, Modal, Paper, SegmentedControl, Select, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
-import { IconDownload, IconPlayerPlay, IconRefresh, IconStar, IconChevronRight } from '@tabler/icons-react';
+import { ActionIcon, Alert, Badge, Button, Checkbox, Group, Loader, Modal, Paper, Select, Stack, Text, TextInput, Title, Tooltip } from '@mantine/core';
+import { IconDownload, IconPlayerPlay, IconRefresh, IconStar, IconChevronRight, IconChevronDown } from '@tabler/icons-react';
 import { api } from '../../api/client';
+import { SoundSummaryPanel } from './SoundSummaryPanel';
 import type { components } from '../../api/generated/schema';
 
 type Sound = components['schemas']['Sound'];
-type Page = components['schemas']['SoundPage'];
+type Index = components['schemas']['SoundDays'];
+type Day = components['schemas']['SoundDay'];
 type Edit = components['schemas']['SoundEdit'];
 type Order = 'time'|'species'|'confidence';
 const mutation = {'X-Perch-Request':'1'};
 const stamp = (s:Sound) => new Date(s.observed_at*1000);
 const duration = (s:Sound) => s.start!=null&&s.end!=null?Math.max(0,s.end-s.start).toFixed(0)+' sec':'Duration unknown';
 const audioUrl = (s:Sound) => '/api/sounds/'+s.id+'/audio';
+const dayLabel=(day:string)=>new Date(day+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
+const dayBounds=(day:string)=>{const start=new Date(day+'T00:00:00');const end=new Date(start);end.setDate(end.getDate()+1);return {start:start.getTime()/1000,end:end.getTime()/1000};};
+type Filters={species?:string;favorite:boolean;confidence:number};
 
 function SoundPlayer({item,allowShare,onEdit,busy,readOnly}:{item:Sound;allowShare:boolean;onEdit:(edit:Edit)=>void;busy:boolean;readOnly:boolean}){
   const player=useRef<HTMLAudioElement>(null);
@@ -55,9 +60,42 @@ function SoundPlayer({item,allowShare,onEdit,busy,readOnly}:{item:Sound;allowSha
   </Stack>;
 }
 
-export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnauthorized:()=>void;allowShare:boolean;readOnly?:boolean}){
+function SoundDayRows({day,filters,order,onUnauthorized,onSelect,onEdit,busy,readOnly,updated}:{day:Day;filters:Filters;order:Order;onUnauthorized:()=>void;onSelect:(item:Sound)=>void;onEdit:(item:Sound,edit:Edit)=>void;busy:boolean;readOnly:boolean;updated?:Sound}){
   const [rows,setRows]=useState<Sound[]>([]);
-  const [page,setPage]=useState<Page>();
+  const [cursor,setCursor]=useState<number|null>(null);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState(false);
+  const token=useRef(0);
+  async function load(before?:number){
+    const t=++token.current;setLoading(true);setError(false);
+    try{
+      const r=await api.GET('/api/sounds',{params:{query:{...filters,...dayBounds(day.day),limit:40,before,sort:order}}});
+      if(t!==token.current)return;
+      if(r.response.status===401){onUnauthorized();return;}if(!r.data)throw Error();
+      const data=r.data;setRows(old=>before?[...old,...data.items.filter(p=>!old.some(x=>x.id===p.id))]:data.items);setCursor(data.next_before??null);
+    }catch{if(t===token.current)setError(true);}
+    finally{if(t===token.current)setLoading(false);}
+  }
+  useEffect(()=>{void load();return()=>{token.current++;};},[]);
+  useEffect(()=>{if(updated)setRows(old=>old.map(x=>x.id===updated.id?updated:x));},[updated]);
+  return <Stack gap="xs">
+    {rows.map(item=><Paper key={item.id} withBorder p="sm" radius="md">
+      <Group wrap="nowrap" gap="sm">
+        {!readOnly&&<ActionIcon variant="subtle" color={item.favorite?'yellow':'gray'} size="lg" aria-label={item.favorite?'Remove favorite':'Save favorite'} disabled={busy} onClick={()=>onEdit(item,{favorite:!item.favorite,reset_species:false})}><IconStar size={20} fill={item.favorite?'currentColor':'none'}/></ActionIcon>}
+        <ActionIcon variant="light" size="xl" radius="xl" aria-label={'Listen to '+item.species} onClick={()=>onSelect(item)}><IconPlayerPlay size={20}/></ActionIcon>
+        <div style={{flex:1,minWidth:0}}><Text fw={550} truncate>{item.species}</Text><Text size="xs" c="dimmed">{stamp(item).toLocaleTimeString()} · {duration(item)}{item.preserved?' · Saved':''}</Text></div>
+        <Text size="sm" c="dimmed">{Math.round(item.confidence*100)}%</Text>
+      </Group>
+    </Paper>)}
+    {loading&&<Group justify="center" p="sm"><Loader size="sm"/></Group>}
+    {error&&<Group justify="center" p="sm"><Text c="dimmed" size="sm">Could not load sounds for this day.</Text><Button size="xs" variant="subtle" onClick={()=>void load(cursor??undefined)}>Retry</Button></Group>}
+    {!loading&&!error&&!rows.length&&<Text size="sm" c="dimmed" p="sm">No matching sounds.</Text>}
+    {cursor!=null&&!error&&<Group justify="space-between" p="xs"><Text size="xs" c="dimmed">{rows.length.toLocaleString()} of {day.detections.toLocaleString()} loaded</Text><Button size="xs" variant="default" loading={loading} aria-label={'Load more sounds from '+dayLabel(day.day)} onClick={()=>void load(cursor)}>Load more from this day</Button></Group>}
+  </Stack>;
+}
+
+export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnauthorized:()=>void;allowShare:boolean;readOnly?:boolean}){
+  const [index,setIndex]=useState<Index>();
   const [options,setOptions]=useState<string[]>([]);
   const [order,setOrder]=useState<Order>('time');
   const [species,setSpecies]=useState('');
@@ -69,25 +107,24 @@ export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnautho
   const [editError,setEditError]=useState('');
   const [busy,setBusy]=useState(false);
   const [selected,setSelected]=useState<Sound>();
+  const [updated,setUpdated]=useState<Sound>();
   const [refresh,setRefresh]=useState(0);
-  const [collapsed,setCollapsed]=useState<Set<string>>(new Set());
-  const token=useRef(0);
-  async function load(offset=0){
-    const t=++token.current;setLoading(true);setError('');
-    const start=date?new Date(date+'T00:00:00'):undefined;
-    const end=start?new Date(start):undefined;
-    if(end)end.setDate(end.getDate()+1);
-    try{
-      const r=await api.GET('/api/sounds',{params:{query:{limit:40,offset,sort:order,species:species||undefined,favorite,confidence:Number(confidence),start:start?start.getTime()/1000:undefined,end:end?end.getTime()/1000:undefined}}});
-      if(t!==token.current)return;
-      if(r.response.status===401){onUnauthorized();return;}
-      if(!r.data)throw Error();
-      const data=r.data;
-      setPage(data);setRows(old=>offset?[...old,...data.items.filter(p=>!old.some(x=>x.id===p.id))]:data.items);
-    }catch{if(t===token.current)setError('Sounds could not be loaded.');}
-    finally{if(t===token.current)setLoading(false);}
-  }
-  useEffect(()=>{setRows([]);setPage(undefined);setCollapsed(new Set());void load();return()=>{token.current++;};},[order,species,date,confidence,favorite,refresh]);
+  const [expanded,setExpanded]=useState<Set<string>>(new Set());
+  const previousFilter=useRef('');
+  const filterKey=JSON.stringify([species,date,confidence,favorite]);
+  const filters:Filters={species:species||undefined,favorite,confidence:Number(confidence)};
+  useEffect(()=>{
+    let active=true;setLoading(true);setError('');
+    const changed=previousFilter.current!==filterKey;
+    if(changed){setIndex(undefined);setExpanded(new Set());}
+    const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    void api.GET('/api/sounds/days',{params:{query:{timezone,...filters,...(date?dayBounds(date):{})}}}).then(r=>{
+      if(!active)return;if(r.response.status===401){onUnauthorized();return;}if(!r.data)throw Error();
+      const result=r.data;previousFilter.current=filterKey;setIndex(result);
+      setExpanded(old=>changed?new Set(result.days.length?[result.days[0].day]:[]):new Set([...old].filter(d=>result.days.some(day=>day.day===d))));
+    }).catch(()=>{if(active)setError('Sound dates could not be loaded.');}).finally(()=>{if(active)setLoading(false);});
+    return()=>{active=false;};
+  },[filterKey,refresh,onUnauthorized]);
   useEffect(()=>{
     let active=true;
     void api.GET('/api/sounds/species').then(r=>{if(active&&r.data)setOptions(r.data);}).catch(()=>{});
@@ -99,51 +136,37 @@ export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnautho
       const r=await api.PATCH('/api/sounds/{oid}',{params:{path:{oid:item.id}},headers:mutation,body:changes});
       if(r.response.status===401){onUnauthorized();return;}
       if(!r.data)throw Error(r.response.status===507?'Saved sound storage is full.':'Could not save sound. The audio may have expired.');
-      const updated=r.data;
-      setSelected(old=>old?.id===updated.id?updated:old);
-      setRows(old=>old.map(x=>x.id===updated.id?updated:x).filter(x=>(!favorite||x.favorite)&&(!species||x.species===species)));
-      setOptions(old=>[...new Set([...old,updated.species])].sort());
-      if(changes.species||changes.reset_species)setRefresh(v=>v+1);
+      const saved=r.data;setSelected(old=>old?.id===saved.id?saved:old);setUpdated(saved);
+      setOptions(old=>[...new Set([...old,saved.species])].sort());
+      if(changes.species||changes.reset_species||favorite)setRefresh(v=>v+1);
     }catch(e){setEditError(e instanceof Error?e.message:'Could not save sound.');}
     finally{setBusy(false);}
   }
-  const groups=new Map<string,Sound[]>();
-  for(const item of rows){
-    const label=order==='species'?item.species:order==='confidence'?'Highest confidence':stamp(item).toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
-    groups.set(label,[...(groups.get(label)??[]),item]);
-  }
-  function toggle(label:string){setCollapsed(old=>{const next=new Set(old);if(next.has(label))next.delete(label);else next.add(label);return next;});}
-  return <Stack gap="lg">
+  function toggle(day:string){setExpanded(old=>{const next=new Set(old);if(next.has(day))next.delete(day);else next.add(day);return next;});}
+  return <Stack gap="lg" className="sounds-page">
     <Group justify="space-between"><div><Title order={1} size="h2">Sounds</Title><Text c="dimmed" size="sm">Listen to the backyard, one recording at a time.</Text></div><Tooltip label="Refresh sounds"><ActionIcon size="lg" variant="default" aria-label="Refresh sounds" onClick={()=>setRefresh(x=>x+1)}><IconRefresh size={18}/></ActionIcon></Tooltip></Group>
+    <SoundSummaryPanel refresh={refresh} onUnauthorized={onUnauthorized} onDay={setDate} onSpecies={setSpecies}/>
+    <Group justify="space-between"><Title order={2} size="h4">Sound journal</Title><Text size="sm" c="dimmed">{index?.days.reduce((n,d)=>n+d.detections,0).toLocaleString()??'—'} detections</Text></Group>
     <Group align="end" wrap="wrap">
-      <SegmentedControl value={order} onChange={v=>setOrder(v as Order)} data={[{label:'Chronological',value:'time'},{label:'Species',value:'species'},{label:'Confidence',value:'confidence'}]}/>
-      {!readOnly&&<Checkbox label="Favorites" checked={favorite} onChange={e=>setFavorite(e.currentTarget.checked)} mb={9}/>}
-    </Group>
-    <Group align="end" wrap="wrap">
-      <Select label="Species" searchable clearable placeholder="All species" data={options} value={species||null} onChange={v=>setSpecies(v??'')}/>
+      <Select label="Sort within each day" value={order} onChange={v=>setOrder((v??'time') as Order)} data={[{label:'Chronological',value:'time'},{label:'Species',value:'species'},{label:'Confidence',value:'confidence'}]} />
+      <Select label="Species" searchable clearable placeholder="All species" data={[...new Set([...options,...(species?[species]:[])])]} value={species||null} onChange={v=>setSpecies(v??'')}/>
       <TextInput type="date" label="Date" value={date} onChange={e=>setDate(e.currentTarget.value)}/>
       {date&&<Button variant="subtle" onClick={()=>setDate('')}>All dates</Button>}
       <Select label="Minimum confidence" value={confidence} onChange={v=>setConfidence(v??'0')} data={[{value:'0',label:'Any'},{value:'0.5',label:'50%'},{value:'0.75',label:'75%'},{value:'0.9',label:'90%'}]}/>
+      {!readOnly&&<Checkbox label="Favorites" checked={favorite} onChange={e=>setFavorite(e.currentTarget.checked)} mb={9}/>}
     </Group>
-    {page&&!page.configured&&<Alert color="gray">BirdNET-Go is not connected. Previously saved sounds remain available.</Alert>}
-    {page?.sync_error&&<Alert color="orange">{page.sync_error}</Alert>}
-    {page?.configured&&<Text size="xs" c="dimmed">{page.last_sync?'Last synchronized '+new Date(page.last_sync*1000).toLocaleString():'Waiting for the first acoustic synchronization.'}</Text>}
-    {error&&<Alert color="red">{error}</Alert>}
+    {index&&!index.configured&&<Alert color="gray">BirdNET-Go is not connected. Previously saved sounds remain available.</Alert>}
+    {index?.sync_error&&<Alert color="orange">{index.sync_error}</Alert>}
+    {index?.configured&&<Text size="xs" c="dimmed">{index.last_sync?'Last synchronized '+new Date(index.last_sync*1000).toLocaleString():'Waiting for the first acoustic synchronization.'}</Text>}
+    {error&&<Alert color="red">{error} <Button size="compact-sm" variant="subtle" onClick={()=>setRefresh(x=>x+1)}>Retry</Button></Alert>}
     {editError&&!selected&&<Alert color="red">{editError}</Alert>}
-    {[...groups].map(([label,items])=><section key={label}>
-      <button className="observation-day-heading" aria-expanded={!collapsed.has(label)} onClick={()=>toggle(label)}><IconChevronRight size={18} style={{transform:collapsed.has(label)?undefined:'rotate(90deg)'}}/><Text fw={550} size="sm" style={{flex:1}}>{label}</Text><Text c="dimmed" size="xs">{items.length} loaded</Text></button>
-      {!collapsed.has(label)&&<Stack gap="xs">{items.map(item=><Paper key={item.id} withBorder p="sm" radius="md">
-        <Group wrap="nowrap" gap="sm">
-          {!readOnly&&<ActionIcon variant="subtle" color={item.favorite?'yellow':'gray'} size="lg" aria-label={item.favorite?'Remove favorite':'Save favorite'} disabled={busy} onClick={()=>void edit(item,{favorite:!item.favorite,reset_species:false})}><IconStar size={20} fill={item.favorite?'currentColor':'none'}/></ActionIcon>}
-          <ActionIcon variant="light" size="xl" radius="xl" aria-label={'Listen to '+item.species} onClick={()=>{setEditError('');setSelected(item);}}><IconPlayerPlay size={20}/></ActionIcon>
-          <div style={{flex:1,minWidth:0}}><Text fw={550} truncate>{item.species}</Text><Text size="xs" c="dimmed">{order==='time'?stamp(item).toLocaleTimeString():stamp(item).toLocaleString()} · {duration(item)}{item.preserved?' · Saved':''}</Text></div>
-          <Text size="sm" c="dimmed">{Math.round(item.confidence*100)}%</Text>
-        </Group>
-      </Paper>)}</Stack>}
+    <Group justify="space-between" gap="xs"><Text size="xs" c="dimmed">{index?.days.length??0} days</Text><Button variant="subtle" color="gray" size="compact-sm" disabled={!expanded.size} onClick={()=>setExpanded(new Set())}>Collapse all</Button></Group>
+    {index?.days.map(d=><section key={d.day}>
+      <button className="observation-day-heading" aria-expanded={expanded.has(d.day)} onClick={()=>toggle(d.day)}>{expanded.has(d.day)?<IconChevronDown size={18}/>:<IconChevronRight size={18}/>}<Text fw={550} size="sm" style={{flex:1}}>{dayLabel(d.day)}</Text><Text c="dimmed" size="xs">{d.detections.toLocaleString()} {d.detections===1?'detection':'detections'}</Text></button>
+      {expanded.has(d.day)&&<SoundDayRows key={d.day+':'+filterKey+':'+order+':'+refresh} day={d} filters={filters} order={order} onUnauthorized={onUnauthorized} onSelect={item=>{setEditError('');setSelected(item);}} onEdit={(item,changes)=>void edit(item,changes)} busy={busy} readOnly={readOnly} updated={updated}/>}
     </section>)}
     {loading&&<Group justify="center"><Loader size="sm"/></Group>}
-    {!loading&&!error&&!rows.length&&<Paper withBorder p="xl"><Text c="dimmed">No matching sounds yet.</Text></Paper>}
-    {page?.next_offset!=null&&<Button variant="default" loading={loading} onClick={()=>void load(page.next_offset??0)}>Load more sounds</Button>}
+    {!loading&&!error&&!index?.days.length&&<Paper withBorder p="xl"><Text c="dimmed">No matching sounds yet.</Text></Paper>}
     <Modal opened={!!selected} onClose={()=>{setSelected(undefined);setEditError('');}} title="Sound recording" size="lg" centered>
       {editError&&<Alert color="red" mb="sm">{editError}</Alert>}
       {selected&&<SoundPlayer readOnly={readOnly} key={selected.id} item={selected} allowShare={allowShare} busy={busy} onEdit={changes=>void edit(selected,changes)}/>}

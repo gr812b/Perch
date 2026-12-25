@@ -6,8 +6,10 @@ import os
 import re
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from datetime import time as clock
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -39,12 +41,50 @@ class Sound(BaseModel):
     preserved: bool
 
 
-class SoundPage(BaseModel):
-    items: list[Sound]
-    next_offset: int | None
+class AcousticStatus(BaseModel):
     configured: bool
     last_sync: float | None
     sync_error: str | None
+
+
+class SoundPage(AcousticStatus):
+    items: list[Sound]
+    next_offset: int | None
+    next_before: int | None = None
+
+
+class SoundDay(BaseModel):
+    day: str
+    detections: int
+
+
+class SoundDays(AcousticStatus):
+    days: list[SoundDay]
+
+
+class SoundSpeciesCount(BaseModel):
+    species: str
+    detections: int
+
+
+class SoundSummary(BaseModel):
+    detections: int
+    species_count: int
+    days: list[SoundDay]
+    hourly: list[int]
+    top_species: list[SoundSpeciesCount]
+
+
+def local_zone(timezone):
+    try:
+        return ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise HTTPException(400, "Invalid time zone") from exc
+
+
+def check_dates(start, end):
+    if any(x is not None and not math.isfinite(x) for x in (start, end)) or (start is not None and end is not None and start >= end):
+        raise HTTPException(400, "Invalid date range")
 
 
 class SoundEdit(BaseModel):
@@ -181,7 +221,7 @@ class Sounds:
             raise HTTPException(404, "Sound not found")
         return row
 
-    def page(self, limit, offset, species, favorite, confidence, start, end, sort, account="owner"):
+    def filters(self, species, favorite, confidence, start, end, account):
         where, args = ["site=?", "confidence>=?"], [self.site, confidence]
         for condition, value in ((SPECIES+"=?", species), ("observed_at>=?", start),
                                  ("observed_at<?", end)):
@@ -196,10 +236,35 @@ class Sounds:
             else:
                 where.append("EXISTS(SELECT 1 FROM personal_sounds p WHERE p.sound_id=sounds.id AND p.account=? AND p.favorite=1)")
                 args.append(account)
+        return where, args
+
+    def public_status(self, account):
+        status = self.status()
+        return {"configured": bool(self.url), "last_sync": status.get("last_sync"),
+                "sync_error": status.get("error") if account != "guest" else None}
+
+    def page(self, limit, offset, species, favorite, confidence, start, end, sort, account="owner", before=None):
+        where, args = self.filters(species, favorite, confidence, start, end, account)
         order = {"time": "observed_at DESC,id DESC",
                  "species": SPECIES + " COLLATE NOCASE,observed_at DESC,id DESC",
                  "confidence": "confidence DESC,observed_at DESC,id DESC"}[sort]
         with self.store.connect() as db:
+            if before is not None:
+                cursor = db.execute("SELECT observed_at,confidence," + SPECIES + " AS species FROM sounds WHERE site=? AND id=?",
+                                    (self.site, before)).fetchone()
+                if cursor is None:
+                    raise HTTPException(400, "Invalid pagination cursor")
+                tail = "(observed_at < ? OR (observed_at = ? AND id < ?))"
+                tail_args = [cursor["observed_at"], cursor["observed_at"], before]
+                if sort == "species":
+                    expression = SPECIES + " COLLATE NOCASE"
+                    tail = f"({expression} > ? OR ({expression} = ? AND {tail}))"
+                    tail_args = [cursor["species"], cursor["species"], *tail_args]
+                elif sort == "confidence":
+                    tail = f"(confidence < ? OR (confidence = ? AND {tail}))"
+                    tail_args = [cursor["confidence"], cursor["confidence"], *tail_args]
+                where.append(tail)
+                args.extend(tail_args)
             rows = db.execute("SELECT id,observed_at,start,end,provider_species," + SPECIES +
                               " AS species,scientific_name,confidence,model,source,favorite,"
                               "(clip_name!='' OR audio IS NOT NULL) AS has_audio,"
@@ -207,11 +272,44 @@ class Sounds:
                               " AND ".join(where) + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                               (*args, limit+1, offset)).fetchall()
             items = [self.account_sound(db, r, account) for r in rows[:limit]]
-        status = self.status()
-        return SoundPage(items=items,
-                         next_offset=offset+limit if len(rows)>limit else None,
-                         configured=bool(self.url), last_sync=status.get("last_sync"),
-                         sync_error=status.get("error") if account != "guest" else None)
+        return SoundPage(items=items, next_offset=offset+limit if len(rows)>limit and before is None else None,
+                         next_before=items[-1].id if len(rows)>limit else None, **self.public_status(account))
+
+    def days(self, zone, species, favorite, confidence, start, end, account):
+        where, args = self.filters(species, favorite, confidence, start, end, account)
+        with self.store.connect() as db:
+            db.create_function("local_day", 1, lambda at: datetime.fromtimestamp(at, zone).date().isoformat(), deterministic=True)
+            rows = db.execute("SELECT local_day(observed_at) AS day, COUNT(*) AS detections FROM sounds WHERE "
+                              + " AND ".join(where) + " GROUP BY day ORDER BY day DESC", args).fetchall()
+        return SoundDays(days=[SoundDay(**dict(row)) for row in rows], **self.public_status(account))
+
+    def summary(self, zone, last, days):
+        try:
+            first = last - timedelta(days=days-1)
+            start = datetime.combine(first, clock.min, zone).timestamp()
+            end = datetime.combine(last + timedelta(days=1), clock.min, zone).timestamp()
+        except (OverflowError, ValueError) as exc:
+            raise HTTPException(400, "Invalid acoustic summary date") from exc
+        daily = {(first + timedelta(days=i)).isoformat(): 0 for i in range(days)}
+        hourly = [0] * 24
+        species_counts = {}
+        with self.store.connect() as db:
+            db.create_function("local_day", 1, lambda at: datetime.fromtimestamp(at, zone).date().isoformat(), deterministic=True)
+            db.create_function("local_hour", 1, lambda at: datetime.fromtimestamp(at, zone).hour, deterministic=True)
+            rows = db.execute("SELECT local_day(observed_at) AS day,local_hour(observed_at) AS hour,"
+                              + SPECIES + " AS species,COUNT(*) AS detections FROM sounds "
+                              "WHERE site=? AND observed_at>=? AND observed_at<? GROUP BY day,hour,species",
+                              (self.site, start, end))
+            for row in rows:
+                count = row["detections"]
+                daily[row["day"]] += count
+                hourly[row["hour"]] += count
+                label = row["species"]
+                species_counts[label] = species_counts.get(label, 0) + count
+        ranked = sorted(species_counts.items(), key=lambda pair: (-pair[1], pair[0].casefold(), pair[0]))
+        return SoundSummary(detections=sum(hourly), species_count=len(species_counts),
+                            days=[SoundDay(day=day, detections=count) for day, count in daily.items()],
+                            hourly=hourly, top_species=[SoundSpeciesCount(species=label, detections=count) for label, count in ranked[:5]])
 
     @staticmethod
     def account_sound(db, row, account):
@@ -300,10 +398,27 @@ def list_sounds(request: Request, limit: int = Query(40, ge=1, le=100),
                 offset: int = Query(0, ge=0), species: str | None = None,
                 favorite: bool = False, confidence: float = Query(0, ge=0, le=1),
                 start: float | None = None, end: float | None = None,
-                sort: str = Query("time", pattern="^(time|species|confidence)$")) -> SoundPage:
-    if any(x is not None and not math.isfinite(x) for x in (start,end)) or (start is not None and end is not None and start>=end):
-        raise HTTPException(400, "Invalid date range")
-    return request.app.state.sounds.page(limit,offset,species,favorite,confidence,start,end,sort,account=role(request))
+                sort: str = Query("time", pattern="^(time|species|confidence)$"),
+                before: int | None = Query(None, ge=1)) -> SoundPage:
+    check_dates(start, end)
+    if before is not None and offset:
+        raise HTTPException(400, "Choose cursor or offset pagination")
+    return request.app.state.sounds.page(limit,offset,species,favorite,confidence,start,end,sort,account=role(request),before=before)
+
+
+@router.get("/sounds/days", dependencies=[Depends(auth)])
+def sound_days(request: Request, timezone: str = Query(max_length=100),
+               species: str | None = None, favorite: bool = False, confidence: float = Query(0, ge=0, le=1),
+               start: float | None = None, end: float | None = None) -> SoundDays:
+    check_dates(start, end)
+    return request.app.state.sounds.days(local_zone(timezone),species,favorite,confidence,start,end,role(request))
+
+
+@router.get("/sounds/summary", dependencies=[Depends(auth)])
+def sound_summary(request: Request, timezone: str = Query(max_length=100),
+                  days: int = Query(7, ge=1, le=30), day: date | None = None) -> SoundSummary:
+    zone = local_zone(timezone)
+    return request.app.state.sounds.summary(zone,day or datetime.now(zone).date(),days)
 
 
 @router.get("/sounds/species", dependencies=[Depends(auth)])
