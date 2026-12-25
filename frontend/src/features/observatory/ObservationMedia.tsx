@@ -3,7 +3,7 @@ import { IconPhoto } from '@tabler/icons-react';
 import type { components } from '../../api/generated/schema';
 
 export type Observation = components['schemas']['Observation'];
-export const observationTitle = (item: Observation) => item.title || item.species || 'Unknown bird';
+export const observationTitle = (item: Observation) => item.title || (item.review_status==='not_a_bird'?'Not a bird':item.species || 'Unknown bird');
 export const observationDate = (seconds: number) => new Date(seconds * 1000).toLocaleString();
 export function durationLabel(item: Observation) {
   if (item.start == null || item.end == null) return '—';

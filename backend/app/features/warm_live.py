@@ -63,6 +63,31 @@ def video_track(init):
     raise ValueError("Missing video track")
 
 
+def video_only_track(init):
+    track = video_track(init)
+    movie = child(memoryview(init), b"moov")
+    if sum(name == b"trak" for name, *_ in boxes(movie)) != 1:
+        raise ValueError("Guest stream must contain only video")
+    return track
+
+
+def validate_video_fragments(data, track):
+    # Reject unknown tracks even if the upstream advertised video-only.
+    found = False
+    for name, moof, _, _ in boxes(memoryview(data)):
+        if name != b"moof":
+            continue
+        for kind, traf, _, _ in boxes(moof):
+            if kind != b"traf":
+                continue
+            header = child(traf, b"tfhd")
+            if header is None or uint(header, 4) != track:
+                raise ValueError("Unexpected guest media track")
+            found = True
+    if not found:
+        raise ValueError("Missing guest video fragment")
+
+
 def keyframe(moof, track_id):
     traf = child(moof, b"traf")
     tfhd = child(traf, b"tfhd") if traf is not None else None
@@ -213,9 +238,10 @@ class Viewer:
 
 
 class WarmLive:
-    def __init__(self, settings, camera=None):
+    def __init__(self, settings, camera=None, video_only=False):
         self.settings = settings
         self.camera = camera or settings.camera
+        self.video_only = video_only
         self.cache = StartupBuffer()
         self.mime = None
         self.init = None
@@ -268,7 +294,7 @@ class WarmLive:
                     await source.send(json.dumps({
                         "type": "mse",
                         "value": ("avc1.640033,avc1.64002A,avc1.640029,avc1.42001f,"
-                                  "hvc1.1.6.L153.B0,mp4a.40.2")
+                                  "hvc1.1.6.L153.B0" + ("" if self.video_only else ",mp4a.40.2"))
                     }))
                     message = json.loads(await asyncio.wait_for(source.recv(), 15))
                     mime = message.get("value")
@@ -279,7 +305,7 @@ class WarmLive:
                     init = await asyncio.wait_for(source.recv(), 20)
                     if not isinstance(init, bytes) or len(init) > 1024**2:
                         raise ValueError("Invalid MSE initialization")
-                    track = video_track(init)
+                    track = video_only_track(init) if self.video_only else video_track(init)
                     self.init = init
                     log.info("Warm MSE negotiated and initialized in %.0fms", (time.monotonic() - started) * 1000)
                     first = True
@@ -287,6 +313,8 @@ class WarmLive:
                         data = await asyncio.wait_for(source.recv(), 20)
                         if not isinstance(data, bytes):
                             raise TypeError("Unexpected MSE message")
+                        if self.video_only:
+                            validate_video_fragments(data, track)
                         for packet, sync in fragments(data, track):
                             now = time.monotonic()
                             self.cache.add(packet, sync, now)

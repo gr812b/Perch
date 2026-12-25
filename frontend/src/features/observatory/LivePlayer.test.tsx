@@ -155,3 +155,16 @@ test('live rewind seeks within available history and returns to the safe live ed
   expect(video.currentTime).toBe(66.5);
   expect(play).toHaveBeenCalledTimes(2);
 });
+
+test('guest receives no live audio control or privileged camera tools', () => {
+  vi.stubGlobal('MediaSource', undefined);
+  vi.spyOn(HTMLMediaElement.prototype,'canPlayType').mockReturnValue('maybe');
+  vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue(undefined);
+  vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
+  vi.spyOn(HTMLMediaElement.prototype,'load').mockImplementation(()=>{});
+  render(<MantineProvider><LivePlayer guest/></MantineProvider>);
+  expect(screen.queryByRole('button',{name:'Unmute live video'})).toBeNull();
+  expect(screen.queryByText('Camera controls')).toBeNull();
+  expect(screen.queryByText('Detection debug')).toBeNull();
+  expect(screen.getByText('Live audio unavailable for guests')).toBeTruthy();
+});

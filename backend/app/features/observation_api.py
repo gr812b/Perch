@@ -2,6 +2,7 @@
 import base64
 import binascii
 import io
+import json
 import math
 import re
 import zipfile
@@ -120,6 +121,7 @@ def journal_days(request: Request, timezone: Annotated[str, Query(max_length=100
 class Edit(BaseModel):
     species: str | None = Field(default=None, max_length=160)
     reset_species: bool = False
+    review_status: Literal["confirmed", "corrected", "needs_review", "not_a_bird"] | None = None
     favorite: bool | None = None
     note: str | None = Field(default=None, max_length=4000)
     title: str | None = Field(default=None, max_length=160)
@@ -128,6 +130,13 @@ class Edit(BaseModel):
     def validate_edit(self):
         if self.reset_species and "species" in self.model_fields_set:
             raise ValueError("Choose correction or reset, not both")
+        if "review_status" in self.model_fields_set:
+            if self.review_status is None or self.reset_species:
+                raise ValueError("Invalid review status")
+            if self.review_status in ("confirmed", "corrected") and not self.species:
+                raise ValueError("Reviewed species is required")
+            if self.review_status in ("needs_review", "not_a_bird") and ("species" not in self.model_fields_set or self.species is not None):
+                raise ValueError("Needs review requires unknown species")
         if self.species is not None and not self.species.strip():
             raise ValueError("Use null for unknown")
         if "favorite" in self.model_fields_set and self.favorite is None:
@@ -282,7 +291,56 @@ def edit(oid: int, body: Edit, request: Request) -> Observation:
     result = state.store.edit(state.settings.site, oid, changes, account=role(request))
     if result is None:
         raise HTTPException(404, "Observation not found")
+    if body.review_status and not state.store.review_frame(oid) and result.event_id:
+        try:
+            path = event_media_path(result, "snapshot.jpg") + "?bbox=0&crop=0&timestamp=0&quality=95"
+            with state.upstream.client.stream("GET", state.settings.frigate + path) as upstream:
+                upstream.raise_for_status()
+                data = bytearray()
+                for chunk in upstream.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 16 * 1024**2:
+                        raise ValueError("Review snapshot exceeds limit")
+                if upstream.headers.get("content-type", "").split(";")[0] != "image/jpeg" or not data.startswith(b"\xff\xd8"):
+                    raise ValueError("Invalid snapshot")
+                state.store.preserve_review_frame(oid, bytes(data), state.settings.frame_budget)
+        except (HTTPException, ValueError, httpx.HTTPError, TypeError):
+            pass
+    if body.review_status and not result.preserved_frame:
+        try:
+            mime, data = frame_data(request, result)
+            state.store.preserve(oid, result.observed_at, mime, data, state.settings.frame_budget)
+            result = get_observation(request, oid)
+        except (HTTPException, ValueError, httpx.HTTPError):
+            # The human label survives even if the recorder has expired or the
+            # bounded archive is full. The UI reports whether a frame was kept.
+            pass
     return result
+
+
+@router.get("/journal/{oid}/review-export", dependencies=[Depends(personal)], response_class=Response)
+def review_export(oid: int, request: Request):
+    item = get_observation(request, oid)
+    if item.review_status not in ("confirmed", "corrected", "not_a_bird"):
+        raise HTTPException(409, "Review the observation before exporting a labelled example")
+    state = request.app.state
+    frame = state.store.review_frame(oid)
+    if not frame:
+        raise HTTPException(404, "Matching detector snapshot not archived")
+    evidence = state.store.evidence(state.settings.site, oid)
+    metadata = {
+        "observation": item.model_dump(), "evidence": evidence,
+        "snapshot": {"digest": frame["digest"], "captured_at": frame["captured_at"]},
+        "label": item.species, "candidate_label": True,
+        "encounter_group": item.event_id,
+        "day_group": datetime.fromtimestamp(item.observed_at, UTC).date().isoformat(),
+    }
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("snapshot.jpg", frame["data"])
+        archive.writestr("review.json", json.dumps(metadata, indent=2))
+    return Response(output.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="perch-review-{oid}.zip"'})
 
 
 @router.get("/journal/{oid}/evidence", dependencies=[Depends(personal)])

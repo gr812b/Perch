@@ -42,6 +42,8 @@ def test_provider_pagination_revision_correction_and_backup(tmp_path, monkeypatc
             pages.append(offset)
             return httpx.Response(200, json=[row] if offset == 0 else [],
                                   headers={"X-Next-Offset": "1"} if offset == 0 else {})
+        if request.url.path == "/api/events":
+            return httpx.Response(200, json=[])
         assert request.url.path.endswith(row["frigate_event"])
         return httpx.Response(200, json={"id": row["frigate_event"], "camera": "backyard",
                                          "start_time": 1796880251.2, "end_time": 1796880264.0})
@@ -228,6 +230,9 @@ def test_v1_migration_preserves_original_evidence_and_backup(tmp_path):
         db.execute("DROP TABLE gallery_photos")
         db.execute("DROP TABLE chosen_photos")
         db.execute("ALTER TABLE observations DROP COLUMN title")
+        db.execute("DROP INDEX obs_event")
+        db.execute("DROP TABLE review_frames")
+        db.execute("ALTER TABLE observations DROP COLUMN review_status")
         db.execute("PRAGMA user_version=1")
     migrated = Store(path)
     assert migrated.get("lab", oid).title is None
@@ -259,6 +264,9 @@ def test_v2_gallery_migration_and_budget(tmp_path):
         db.execute("DROP TABLE sound_revisions")
         db.execute("DROP TABLE sounds")
         db.execute("DROP TABLE gallery_photos")
+        db.execute("DROP INDEX obs_event")
+        db.execute("DROP TABLE review_frames")
+        db.execute("ALTER TABLE observations DROP COLUMN review_status")
         db.execute("PRAGMA user_version=2")
     migrated = Store(path)
     assert migrated.chosen_photo(oid) == b"cover"
@@ -331,6 +339,7 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
     monkeypatch.setenv("PERCH_STATE_PATH", str(tmp_path / "live.sqlite3"))
     monkeypatch.setenv("PERCH_OWNER_PASSWORD_HASH", password_hash("owner-only"))
     monkeypatch.setenv("PERCH_COOKIE_SECURE", "false")
+    monkeypatch.setenv("PERCH_GUEST_PASSWORD_HASH", password_hash("guest-only"))
     monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "")
     monkeypatch.setenv("PERCH_GO2RTC_URL", "http://go2rtc:1984")
     monkeypatch.setenv("PERCH_CAMERA", "backyard")
@@ -374,3 +383,122 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
         assert client.get("/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1").content == b"media"
         assert client.get("/api/live-hls/hls/config.json?id=AbCd1234").status_code == 404
         assert len(seen) == 4
+        assert client.post("/api/session", headers={"X-Perch-Request": "1"},
+                           json={"role": "guest", "password": "guest-only"}).status_code == 200
+        assert client.get("/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1").status_code == 404
+        assert client.get("/api/camera/debug/health").status_code == 403
+        assert client.get("/api/camera/lens").status_code == 403
+        assert len(seen) == 4
+        # A separate guest playlist must negotiate video only and reject audio
+        # even if a misbehaving upstream supplies it.
+        import struct
+
+        def box(kind, payload):
+            return struct.pack(">I4s", 8 + len(payload), kind) + payload
+
+        def track(kind, number):
+            return box(b"trak", box(b"tkhd", b"\0" * 12 + struct.pack(">I", number))
+                       + box(b"mdia", box(b"hdlr", b"\0" * 8 + kind)))
+
+        video_init = box(b"moov", track(b"vide", 1))
+        audio_init = box(b"moov", track(b"vide", 1) + track(b"soun", 2))
+        video_segment = box(b"moof", box(b"traf", box(b"tfhd", b"\0" * 4 + struct.pack(">I", 1)))) + box(b"mdat", b"video")
+        current_init = [video_init]
+
+        def guest_response(request):
+            if request.url.path == "/api/stream.m3u8":
+                assert "mp4" not in request.url.params
+                assert request.url.params["video"] == "h264,h265"
+                return httpx.Response(200, content=b'#EXTM3U\nhls/playlist.m3u8?id=Guest123')
+            if request.url.path.endswith("init.mp4"):
+                return httpx.Response(200, content=current_init[0])
+            return httpx.Response(200, content=video_segment)
+
+        app.state.upstream.client.close()
+        app.state.upstream.client = httpx.Client(transport=httpx.MockTransport(guest_response))
+        assert client.get("/api/live-hls/stream.m3u8").status_code == 200
+        assert client.get("/api/live-hls/hls/init.mp4?id=Guest123").content == video_init
+        assert client.get("/api/live-hls/hls/segment.m4s?id=Guest123&n=1").content == video_segment
+        current_init[0] = audio_init
+        assert client.get("/api/live-hls/hls/init.mp4?id=Guest123").status_code == 502
+
+
+
+def test_frigate_abstention_then_classification_preserves_review(tmp_path, monkeypatch):
+    monkeypatch.setenv("PERCH_FRIGATE_URL", "http://frigate:5000")
+    monkeypatch.setenv("PERCH_YAWAMF_URL", "http://yawamf:8080")
+    monkeypatch.setenv("PERCH_YAWAMF_API_KEY", "test-key")
+    monkeypatch.setenv("PERCH_IMPORT_FROM", "2026-12-10T05:23:00Z")
+    raw = sample()
+    event = {"id": raw["frigate_event"], "camera": "backyard", "label": "bird",
+             "start_time": 1796880251.2, "end_time": 1796880264.0, "has_snapshot": True,
+             "has_clip": True, "data": {"top_score": .71}}
+    classified = []
+    settings = Settings()
+    store = Store(tmp_path / "journal.sqlite3")
+
+    def respond(request):
+        if request.url.host == "yawamf":
+            return httpx.Response(200, json=classified)
+        if request.url.path == "/api/events":
+            return httpx.Response(200, json=[event, {**event, "id": "1796880250-false", "false_positive": True}])
+        return httpx.Response(200, json=event)
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        sync = Sync(store, settings, Upstream(settings, client))
+        sync.run(1796880200, 1796880300)
+        candidate, = store.list("lab")
+        assert candidate.provider == "frigate" and candidate.species is None
+        store.edit("lab", candidate.id, {"species": "Black-capped Chickadee", "review_status": "corrected", "favorite": True})
+        classified.append({**raw, "display_name": "Carolina Chickadee"})
+        sync.run(1796880200, 1796880300)
+        reviewed, = store.list("lab")
+        assert reviewed.id == candidate.id and reviewed.corrected and reviewed.favorite
+        assert reviewed.species == "Black-capped Chickadee"
+        assert reviewed.provider_species == "Carolina Chickadee"
+        assert store.evidence("lab", reviewed.id)["annotations"][0]["payload"]["actor"] == "owner"
+        store.edit("lab", reviewed.id, {"species": None, "review_status": "not_a_bird"})
+        assert store.stats("lab") == []
+        assert store.list("lab", account="guest") == []
+        assert store.get("lab", reviewed.id).review_status == "not_a_bird"
+
+
+def test_native_lens_commands_use_reported_range_and_fixed_channel():
+    from app.features.camera import Lens, LensChange
+
+    calls = []
+    position = 10
+
+    def respond(request):
+        nonlocal position
+        import json
+        body = json.loads(request.content)[0]
+        cmd = body["cmd"]
+        calls.append(cmd)
+        value = {}
+        bounds = {}
+        if cmd == "Login":
+            value = {"Token": {"name": "token"}}
+        elif cmd == "GetZoomFocus":
+            value = {"ZoomFocus": {"zoom": {"pos": position}, "focus": {"pos": 20}}}
+            bounds = {"ZoomFocus": {"zoom": {"pos": {"min": 0, "max": 40}},
+                                    "focus": {"pos": {"min": 0, "max": 100}}}}
+        elif cmd == "GetAutoFocus":
+            value = {"AutoFocus": {"disable": 0}}
+        elif cmd == "StartZoomFocus":
+            assert body["param"]["ZoomFocus"] == {"channel": 0, "op": "ZoomPos", "pos": 25}
+            position = 25
+        return httpx.Response(200, json=[{"cmd": cmd, "code": 0, "value": value, "range": bounds}])
+
+    import pytest
+    from fastapi import HTTPException
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        lens = Lens(client, "https://camera", "user", "private")
+        lens.login()
+        assert lens.state().zoom.position == 10
+        assert lens.apply(LensChange(control="zoom", position=25)).zoom.position == 25
+        with pytest.raises(HTTPException):
+            lens.apply(LensChange(control="zoom", position=100))
+        with pytest.raises(HTTPException):
+            lens.apply(LensChange(control="focus", position=25))
+        assert calls.count("StartZoomFocus") == 1

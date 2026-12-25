@@ -90,7 +90,7 @@ export function Observatory(){
     </AppShell.Navbar>
     <AppShell.Main>
       {error&&<Text role="alert" c="red" mb="md">{error}</Text>}
-      {tab==='Today'&&<HomePage readOnly={guest} suspendLive={!!selected} layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
+      {tab==='Today'&&<HomePage admin={account==='admin'} readOnly={guest} suspendLive={!!selected} layout="split" onOpen={open} onBrowse={favorite=>{setInitialFavorites(favorite);setTab('Journal');close();}} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Journal'&&<ObservationsPage readOnly={guest} initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Sounds'&&<SoundsPage readOnly={guest} onUnauthorized={unauthorized} allowShare={allowShare}/>}
       {!guest&&tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare} revision={galleryRevision}/>}

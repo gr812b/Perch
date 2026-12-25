@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Group, Text, Title } from '@mantine/core';
+import { Button, Checkbox, Group, Text, Title } from '@mantine/core';
 
 import { api } from '../../api/client';
 import { LIVE_DELAY, liveWindow, PlayerControls } from './PlayerControls';
 import { expandMedia } from './MediaToolbar';
+import { CameraTools } from './CameraTools';
 
 type Connection = 'connecting' | 'live' | 'reconnecting';
 
@@ -19,7 +20,7 @@ export function selectLiveMediaSource(standard?: typeof MediaSource, managed?: t
 }
 
 /** Receive-only fMP4 player. Never sends source URLs or recorder commands. */
-export function LivePlayer() {
+export function LivePlayer({guest=false,admin=false}:{guest?:boolean;admin?:boolean}={}) {
   const ref = useRef<HTMLVideoElement>(null);
   const stage=useRef<HTMLDivElement>(null);
   const followLive=useRef(true);
@@ -35,6 +36,30 @@ export function LivePlayer() {
   const [quality,setQuality]=useState('original');
   const [qualities,setQualities]=useState(['original']);
   const [resolution,setResolution]=useState(0);
+  const [awake,setAwake]=useState(true);
+  const [wakeStatus,setWakeStatus]=useState(false);
+  useEffect(()=>{
+    const video=ref.current;
+    if(!video||!navigator.wakeLock||!awake||connection!=='live')return;
+    let disposed=false, pending=false, lock:WakeLockSentinel|undefined;
+    function release(){const old=lock;lock=undefined;setWakeStatus(false);if(old&&!old.released)void old.release().catch(()=>{});}
+    async function sync(){
+      if(disposed||document.hidden||video!.paused||video!.ended){release();return;}
+      if(pending||(lock&&!lock.released))return;
+      pending=true;
+      try{
+        const next=await navigator.wakeLock.request('screen');
+        if(disposed||document.hidden||video!.paused||video!.ended){void next.release().catch(()=>{});return;}
+        lock=next;setWakeStatus(true);
+        next.addEventListener('release',()=>{if(lock===next){lock=undefined;setWakeStatus(false);}},{once:true});
+      }catch{if(!disposed)setWakeStatus(false);}
+      finally{pending=false;}
+    }
+    const events=['playing','play','pause','ended'];
+    events.forEach(e=>video.addEventListener(e,sync));document.addEventListener('visibilitychange',sync);
+    void sync();
+    return()=>{disposed=true;events.forEach(e=>video.removeEventListener(e,sync));document.removeEventListener('visibilitychange',sync);release();};
+  },[awake,connection]);
   useEffect(()=>{
     let active=true;
     void Promise.resolve(api.GET('/api/live-qualities')).then(r=>{if(active&&r?.data?.includes('original'))setQualities(r.data);}).catch(()=>{});
@@ -304,9 +329,14 @@ export function LivePlayer() {
           onError={() => setPreviewReady(false)}/>
         {previewReady && <span>Camera snapshot</span>}
       </div>}
-      <PlayerControls live onLiveSeek={seekLive} onToggle={toggleLive} video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
+      <PlayerControls live audioAllowed={!guest} onLiveSeek={seekLive} onToggle={toggleLive} video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
         onQuality={next=>{if(next!==quality){failures.current=0;setFallback(false);setQuality(next);}}}
         onFullscreen={()=>{void expandMedia(stage.current).then(done=>{if(!done)setExpanded(v=>!v);});}}/>
     </div>
+    <Group gap="xs" justify="space-between" mt="xs">
+      {'wakeLock' in navigator&&<Checkbox size="xs" checked={awake} onChange={e=>setAwake(e.currentTarget.checked)} label={wakeStatus?'Screen kept awake':'Keep screen awake'}/>}
+      {guest&&<Text size="xs" c="dimmed">Live audio unavailable for guests</Text>}
+    </Group>
+    {!guest&&<CameraTools admin={admin}/>}
   </div>;
 }
