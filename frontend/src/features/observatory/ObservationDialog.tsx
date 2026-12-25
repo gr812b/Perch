@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { ActionIcon, Alert, Autocomplete, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
-import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2 } from '@tabler/icons-react';
+import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2, IconVideoOff } from '@tabler/icons-react';
 import { FrameTimeline } from './FrameTimeline';
 import { PlayerControls } from './PlayerControls';
-import { useRecordingSource } from './useRecordingSource';
+import { mediaFailure, useRecordingSource, type RecordingFailure } from './useRecordingSource';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
 import { MediaToolbar, expandMedia, exportPhoto, mediaFilename, readMedia } from './MediaToolbar';
@@ -50,7 +50,9 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const [advanced,setAdvanced]=useState(false);
   const [box,setBox]=useState(false);
   const [photoError,setPhotoError]=useState(false);
-  const [clipError,setClipError]=useState(false);
+  const [photoReady,setPhotoReady]=useState(false);
+  const [clipError,setClipError]=useState<RecordingFailure|null>(null);
+  const [photoRetry,setPhotoRetry]=useState(0);
   const [ready,setReady]=useState(false);
   const [buffering,setBuffering]=useState(true);
   const [playhead,setPlayhead]=useState(0);
@@ -72,6 +74,8 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const hasClip=item.has_clip||item.preserved_clip;
   const playbackPreserved=useRef(item.preserved_clip).current;
   const useClip=hasClip&&!clipError&&!showStill;
+  const hasStill=Boolean(item.photo_version||item.preserved_frame||item.has_frame);
+  const canShowStill=box?Boolean(item.event_id&&item.has_frame):hasStill;
   const stillSource=box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const stillKey=stillSource==='chosen'?'chosen:'+item.photo_version:stillSource;
   const frameSource=playbackPreserved?'clip':'vod';
@@ -85,24 +89,44 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     :item.preserved_frame?base+'/frame':base+'/snapshot?height=1080&bbox=false';
   const cleanSrc=stillSource==='chosen'?base+'/photo?v='+item.photo_version
     :stillSource==='original'?base+'/frame':base+'/snapshot?native=true&bbox=false';
-  const photoDisabled=useClip?!ready||buffering||quality!=='original':photoError;
-  useEffect(()=>{setPhotoError(false);},[photoSrc]);
+  const photoDisabled=useClip?!ready||buffering||quality!=='original':!canShowStill||photoError||!photoReady;
+  useEffect(()=>{setPhotoError(false);setPhotoReady(false);},[photoSrc]);
+  useEffect(()=>{
+    if(useClip||!canShowStill||photoError||photoReady)return;
+    const timer=window.setTimeout(()=>setPhotoError(true),30000);
+    return()=>window.clearTimeout(timer);
+  },[useClip,canShowStill,photoError,photoReady,photoSrc,photoRetry]);
   useEffect(()=>{
     if(readOnly)return;
     let active=true;
     void Promise.resolve(api.GET('/api/gallery',{params:{query:{observation_id:item.id,limit:100}}})).then(r=>{if(active&&r?.data)setGallery(r.data.items);}).catch(()=>{});
     return()=>{active=false;};
   },[item.id,readOnly]);
-  useRecordingSource(video,base,hasClip,playbackPreserved,retry,()=>{
-    setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);
-  },onUnauthorized,quality);
+  function failRecording(failure:RecordingFailure){
+    setClipError(previous=>previous??failure);setReady(false);setBuffering(false);setCoverEdit(false);setExpanded(false);
+    if(document.fullscreenElement===stage.current&&stage.current)void document.exitFullscreen?.().catch(()=>{});
+  }
+  useRecordingSource(video,base,hasClip&&!clipError,playbackPreserved,retry,failRecording,onUnauthorized,quality);
+  useEffect(()=>{
+    if(!useClip||!buffering)return;
+    // Browsers can stall indefinitely without an error event. Give an initial
+    // quality transcode extra time; ordinary playback shouldn't spin forever.
+    const timer=window.setTimeout(()=>failRecording('timeout'),quality!=='original'&&!ready?90000:30000);
+    return()=>window.clearTimeout(timer);
+  },[useClip,buffering,quality,ready,retry]);
+  const failureMessage=clipError==='missing'?'The recording or part of it is missing or has expired.'
+    :clipError==='network'?'The recording could not be retrieved. The recorder or connection may be temporarily unavailable.'
+    :clipError==='decode'?'This video could not be decoded by your browser. The recording may be damaged or use an unsupported format.'
+    :clipError==='unsupported'?'Your browser could not open this video. The recording may be unavailable, damaged, or use an unsupported format.'
+    :clipError==='timeout'?'The recording stopped responding. Try again when the connection is stable.'
+    :'The recording could not be played. Try again.';
 
   function changeQuality(next:string|null){
     if(next!=='original'&&next!=='hd'&&next!=='sd')return;
     if(next===quality)return;
     const v=video.current;
     if(v)resumeAt.current={time:v.currentTime,playing:!v.paused};
-    setReady(false);setBuffering(true);setClipError(false);setCoverEdit(false);setQuality(next);
+    setReady(false);setBuffering(true);setClipError(null);setCoverEdit(false);setShowStill(false);setBox(false);setQuality(next);
   }
 
   function currentFrame(){
@@ -144,7 +168,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     finally{if(mounted.current)setMediaBusy(false);}
   }
   async function exportCurrent(share:boolean,asVideo=false){
-    if(mediaBusy||(share&&!allowShare)||(!asVideo&&photoDisabled))return;
+    if(mediaBusy||(share&&!allowShare)||(!asVideo&&photoDisabled)||(asVideo&&(!hasClip||clipError==='missing')))return;
     setMediaBusy(true);setError('');setFeedback('');
     try{
       if(asVideo&&!share){
@@ -159,7 +183,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   }
   async function fullscreen(){if(!await expandMedia(stage.current))setExpanded(v=>!v);}
   function retryVideo(){
-    setClipError(false);setShowStill(false);setBox(false);setReady(false);setBuffering(true);setRetry(x=>x+1);
+    resumeAt.current=null;setClipError(null);setShowStill(false);setBox(false);setReady(false);setBuffering(true);setRetry(x=>x+1);
   }
   function toggleStill(){
     video.current?.pause();setCoverEdit(false);setFeedback('');setBox(false);setShowStill(v=>!v);
@@ -211,31 +235,37 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       <ActionIcon variant="subtle" color="gray" size="lg" aria-label="Close observation" onClick={onClose}><IconX size={21}/></ActionIcon>
     </Group>
     {error&&<Alert color="red">{error}</Alert>}
+    {!hasClip&&<Alert color="gray" variant="light" icon={<IconVideoOff size={19}/>} title="No linked video" role="status"><Text size="sm">This observation is saved, but there is no playable event recording linked to it. {hasStill?'You can still view the photo if available.':'Its details are still available below.'}</Text></Alert>}
+    {clipError&&<Alert color="yellow" variant="light" icon={<IconVideoOff size={19}/>} title={quality==='original'?'Recording unavailable':'Quality copy unavailable'} role="status">
+      <Stack gap="xs"><Text size="sm">{failureMessage} {hasStill?'Any available photo can still be viewed.':'The observation is still saved.'}</Text>
+      <Group gap="xs"><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button>
+        {quality!=='original'?<Button size="xs" variant="light" onClick={()=>changeQuality('original')}>Switch to original quality</Button>:
+          (clipError==='decode'||clipError==='unsupported')&&item.end!=null&&<Button size="xs" variant="light" onClick={()=>changeQuality('hd')}>Try HD quality</Button>}</Group></Stack>
+    </Alert>}
     <div ref={stage} className={"observation-media-stage"+(expanded?" media-expanded":"")}>
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
-      {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>{setBox(false);setShowStill(true);}}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
-        :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
-      {hasClip&&<video className="dialog-video" ref={video} tabIndex={0} data-autofocus={useClip||undefined} playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
+      {!useClip&&(!canShowStill||photoError?<div className="dialog-photo-unavailable" role="status"><IconPhoto size={30}/><Text size="sm" c="dimmed">{photoError?'Photo could not be loaded':'No photo available'}</Text>{photoError&&<Button size="xs" variant="default" onClick={()=>{setPhotoError(false);setPhotoReady(false);setPhotoRetry(n=>n+1);}}>Retry photo</Button>}{box&&hasStill&&<Button size="xs" variant="default" onClick={()=>{setBox(false);setShowStill(true);}}>Show unmarked photo</Button>}</div>
+        :<img key={photoSrc+':'+photoRetry} className="dialog-photo" src={photoSrc+(photoRetry?'&retry='+photoRetry:'')} alt={box?'Tracked bird with detection box':observationTitle(item)} onLoad={()=>setPhotoReady(true)} onError={()=>{setPhotoReady(false);setPhotoError(true);}}/>)}
+      {!useClip&&canShowStill&&!photoError&&!photoReady&&<div className="recording-buffer" role="status"><Text size="xs">Loading photo…</Text></div>}
+      {hasClip&&!clipError&&<video className="dialog-video" ref={video} tabIndex={0} data-autofocus={useClip||undefined} playsInline preload="auto" poster={hasStill?poster:undefined} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
         onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){if(Number.isFinite(v.duration))v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing&&useClip)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
         onPause={mediaReady}
         onSeeking={()=>{setReady(false);setBuffering(true);}}
         onSeeked={mediaReady}
         onWaiting={()=>setBuffering(true)}
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
-        onError={()=>{setClipError(true);setReady(false);setBuffering(false);setCoverEdit(false);}}/>}
+        onError={e=>failRecording(mediaFailure(e.currentTarget.error))}/>}
       {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':quality==='original'?'Loading recording…':'Preparing '+quality.toUpperCase()+' recording…'}</Text></div>}
       {useClip&&<PlayerControls video={video} quality={quality} qualities={[{value:'original',label:originalHeight?'Original ('+originalHeight+'p)':'Original'},...(item.end!=null&&originalHeight>720?[{value:'hd',label:'HD (720p)'}]:[]),...(item.end!=null&&originalHeight>480?[{value:'sd',label:'SD (480p)'}]:[])]}
         onQuality={changeQuality} onFullscreen={()=>void fullscreen()} position={playhead} duration={duration} ready={ready&&!buffering}
         onStep={direction=>{const v=video.current;if(v&&!v.seeking&&v.readyState>=2)seekTo(Math.max(0,Math.min(duration-.001,v.currentTime+direction*(cadence||1/30))));}}/>}
     </div>
-    {clipError&&quality!=='original'&&<Button size="xs" variant="light" onClick={()=>changeQuality('original')}>Switch to original quality</Button>}
     {useClip&&<FrameTimeline video={video} base={base} preserved={playbackPreserved} duration={duration} position={playhead} ready={ready&&!buffering} saved={savedFrames} cover={item.photo_source===frameSource?item.photo_offset??undefined:undefined} onSeek={seekTo} onCadence={setCadence} onUnauthorized={onUnauthorized}/>}
     {!readOnly&&useClip&&quality!=='original'&&<Text size="xs" c="dimmed">Use original quality to save full-resolution frames.</Text>}
-    {clipError&&<Group justify="space-between"><Text size="sm" c="dimmed">{quality==='original'?'Recording unavailable.':'Quality copy unavailable or still being prepared. Retry or switch to Original.'}</Text><Button size="xs" variant="default" onClick={retryVideo}>Retry video</Button></Group>}
     {!readOnly&&<><Group justify="space-between" align="center" gap="xs" className="observation-actions">
       <Button size="sm" variant={saved?'light':'filled'} color={saved?'pink':'teal'} leftSection={<IconHeart size={17} fill={saved?'currentColor':'none'}/>}
         disabled={photoDisabled} loading={mediaBusy} onClick={()=>void toggleHeart()} className="save-frame-button">{saved?'Saved to Gallery':useClip?'Save frame':'Save photo'}</Button>
-      <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} hideFullscreen={useClip} fullscreenDisabled={photoError} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
+      <MediaToolbar onDownload={()=>void exportCurrent(false)} onShare={()=>void exportCurrent(true)} onFullscreen={()=>void fullscreen()} hideFullscreen={useClip} fullscreenDisabled={!canShowStill||photoError||!photoReady} busy={mediaBusy} disabled={photoDisabled} allowShare={allowShare}/>
     </Group>
     <Group justify="space-between" gap="xs" className="photo-save-feedback">
       <Text size="xs" role="status">{feedback||'\u00a0'}</Text>
@@ -245,15 +275,15 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       {gallery.map(p=><button type="button" key={p.id} className={'saved-frame-tile'+(saved?.id===p.id?' selected':'')} title={p.clip_offset==null?'Saved photograph':'Saved at '+p.clip_offset.toFixed(2)+'s'} onClick={()=>{if(useClip&&p.clip_offset!=null&&p.source_key.startsWith(frameSource+':'))seekTo(p.clip_offset);else window.open('/api/gallery/'+p.id+'/image','_blank','noopener,noreferrer');}}><img src={'/api/gallery/'+p.id+'/image?thumbnail=true'} alt={p.clip_offset==null?'Saved photograph':'Saved frame at '+p.clip_offset.toFixed(2)+' seconds'}/><IconHeart size={13} fill="currentColor"/></button>)}
     </div>}
     </>}
-    {readOnly&&!useClip&&!photoError&&<Button size="xs" variant="subtle" onClick={()=>void fullscreen()}>Fullscreen photo</Button>}
+    {readOnly&&!useClip&&canShowStill&&!photoError&&photoReady&&<Button size="xs" variant="subtle" onClick={()=>void fullscreen()}>Fullscreen photo</Button>}
     <Group gap="xs" className="observation-secondary-actions">
       {!readOnly&&canChooseCover&&useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit||quality!=='original'} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
       {hasClip&&!clipError&&<Button size="xs" variant="subtle" color="gray" onClick={toggleStill}>{showStill?'Back to video':'Original photo'}</Button>}
-      {!readOnly&&hasClip&&<Menu position="bottom-end" withinPortal={false}><Menu.Target><ActionIcon variant="subtle" color="gray" aria-label="Video options" ml="auto"><IconDots size={19}/></ActionIcon></Menu.Target><Menu.Dropdown>
+      {!readOnly&&hasClip&&clipError!=='missing'&&<Menu position="bottom-end" withinPortal={false}><Menu.Target><ActionIcon variant="subtle" color="gray" aria-label="Video options" ml="auto"><IconDots size={19}/></ActionIcon></Menu.Target><Menu.Dropdown>
         <Menu.Item leftSection={<IconDownload size={16}/>} onClick={()=>void exportCurrent(false,true)}>Download video</Menu.Item>
         {allowShare&&<Menu.Item leftSection={<IconShare2 size={16}/>} disabled={mediaBusy} onClick={()=>void exportCurrent(true,true)}>Share video</Menu.Item>}
       </Menu.Dropdown></Menu>}
-      <Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>{
+      <Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id||!item.has_frame} onChange={e=>{
         const checked=e.currentTarget.checked;video.current?.pause();setCoverEdit(false);setBox(checked);
         setShowStill(checked);
       }}/>
@@ -280,13 +310,13 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     <Button size="compact-sm" variant="subtle" color="gray" onClick={()=>setAdvanced(v=>!v)} style={{alignSelf:'flex-start'}}>{advanced?'Hide detection details':'Detection details'}</Button>
     <Collapse in={advanced}><Stack gap="xs">
       <Group gap="xs">
-        <Button size="xs" variant="default" disabled={busy||item.preserved_frame} onClick={()=>void action('frame')}>{item.preserved_frame?'Original photo saved':'Keep original photo'}</Button>
-        <Button size="xs" variant="default" disabled={busy||item.preserved_clip||item.end==null||!item.has_clip} onClick={()=>void action('clip')}>{item.preserved_clip?'Video saved':'Keep video'}</Button>
+        <Button size="xs" variant="default" disabled={busy||item.preserved_frame} onClick={()=>void action('frame')}>{item.preserved_frame?'Original photo saved':item.has_frame?'Keep original photo':'Try keeping recording frame'}</Button>
+        <Button size="xs" variant="default" disabled={busy||item.preserved_clip||item.end==null||!item.has_clip||clipError==='missing'} onClick={()=>void action('clip')}>{item.preserved_clip?'Video saved':'Keep video'}</Button>
       </Group>
       <Text size="xs" c="dimmed">Provider: {item.provider_species??'Unknown'} · {item.model??'Unreported model'}</Text>
       <Text size="xs" c="dimmed">Species score: {item.species_score==null?'—':Math.round(item.species_score*100)+'%'} · Detection: {item.detection_score==null?'—':Math.round(item.detection_score*100)+'%'}</Text>
 
-      <a href={base+'/frame'} target="_blank" rel="noreferrer">Original recording frame</a>
+      <a href={base+'/frame'} target="_blank" rel="noreferrer">{item.has_frame||item.preserved_frame?'Original recording frame':'Try original recording frame'}</a>
       {['confirmed','corrected','not_a_bird'].includes(item.review_status??'')&&<Button size="xs" variant="default" onClick={async()=>{
         try{const r=await fetch(base+'/review-export');if(!r.ok)throw Error();const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='perch-review-'+item.id+'.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
         catch{setError('Matching detection snapshot was not archived; training example unavailable.');}

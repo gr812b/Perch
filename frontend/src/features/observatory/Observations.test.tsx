@@ -53,6 +53,41 @@ test('shared viewer opens photo first and can edit title without editing species
   expect(changed).toHaveBeenCalledWith({...bird,title:'Breakfast'});
 });
 
+test('an observation without linked footage explains what is missing and preserves its details', async()=>{
+  get.mockResolvedValue({data:{items:[],next_before:null},response:new Response()} as never);
+  render(<MantineProvider><ObservationDialog item={{...bird,has_frame:false,photo_version:null}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
+  expect(await screen.findByText('No linked video')).toBeTruthy();
+  expect(screen.getByText('No photo available')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Play recording'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Video options'})).toBeNull();
+  expect(screen.queryByRole('button',{name:'Retry video'})).toBeNull();
+  expect((screen.getByRole('button',{name:'Save photo'}) as HTMLButtonElement).disabled).toBe(true);
+  expect(screen.getByLabelText('Notes')).toBeTruthy();
+});
+
+test('failed recording keeps its photo and clearly offers retry and compatible quality',async()=>{
+  vi.spyOn(HTMLMediaElement.prototype,'load').mockImplementation(()=>{});
+  get.mockResolvedValue({data:{items:[],next_before:null},response:new Response()} as never);
+  render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true,preserved_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
+  const player=await screen.findByLabelText('Observation video') as HTMLVideoElement;
+  Object.defineProperty(player,'error',{value:{code:3},configurable:true});
+  fireEvent.error(player);
+  expect(await screen.findByText('Recording unavailable')).toBeTruthy();
+  expect(screen.getByText(/could not be decoded by your browser/)).toBeTruthy();
+  expect(screen.getByAltText('Morning jay')).toBeTruthy();
+  expect(screen.queryByRole('button',{name:'Play recording'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Try HD quality'})).toBeTruthy();
+  fireEvent.error(screen.getByAltText('Morning jay'));
+  expect(screen.getByText('Photo could not be loaded')).toBeTruthy();
+  expect((screen.getByRole('button',{name:'Save photo'}) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button',{name:'Retry photo'}));
+  expect(screen.getByAltText('Morning jay')).toBeTruthy();
+  fireEvent.click(screen.getByRole('button',{name:'Retry video'}));
+  expect(await screen.findByLabelText('Observation video')).not.toBe(player);
+  expect(screen.queryByText('Recording unavailable')).toBeNull();
+  expect(screen.getByText('Loading recording…')).toBeTruthy();
+});
+
 test('timeline zoom excludes outside events and clips intersecting tracks',()=>{
   const events=[
     {id:1,title:null,species:'Jay',observed_at:100,start:50,end:150},
