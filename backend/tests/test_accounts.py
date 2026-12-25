@@ -54,6 +54,9 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
                 saved_at,media_type,data,thumbnail FROM gallery_new;
             DROP TABLE gallery_new;
             CREATE INDEX gallery_observation ON gallery_photos(observation_id);
+            DROP INDEX obs_event;
+            DROP TABLE review_frames;
+            ALTER TABLE observations DROP COLUMN review_status;
             PRAGMA user_version=4;
         """)
     # A previously issued owner cookie still authenticates after the upgrade.

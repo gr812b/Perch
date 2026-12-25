@@ -128,3 +128,28 @@ def test_viewer_timeline_rebases_each_track_without_touching_payload_or_shared_c
     assert first.rebase(later) == packet(1, 9000, 1) + packet(2, 4800, 0)
     assert ViewerTimeline().rebase(later) == packet(1, 0, 1) + packet(2, 0, 0)
     assert cached == packet(1, video, 1) + packet(2, audio, 0)
+
+
+def test_guest_media_validation_rejects_audio(tmp_path):
+    from app.features.warm_live import validate_video_fragments, video_only_track
+
+    def movie(audio):
+        path = tmp_path / f"{audio}.mp4"
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=10",
+            *(["-f", "lavfi", "-i", "sine=frequency=400", "-c:a", "aac"] if audio else ["-an"]),
+            "-t", "1", "-c:v", "libx264", "-threads", "1",
+            "-movflags", "+empty_moov+frag_every_frame+default_base_moof", str(path),
+        ], check=True)
+        data = path.read_bytes()
+        first = next(start for kind, _, start, _ in boxes(memoryview(data)) if kind == b"moof")
+        return data[:first], data[first:]
+
+    init, fragments_data = movie(False)
+    track = video_only_track(init)
+    validate_video_fragments(fragments_data, track)
+    av_init, av_data = movie(True)
+    with pytest.raises(ValueError, match="only video"):
+        video_only_track(av_init)
+    with pytest.raises(ValueError, match="Unexpected guest media track"):
+        validate_video_fragments(av_data, track)

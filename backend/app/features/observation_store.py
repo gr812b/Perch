@@ -6,6 +6,7 @@ import time
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -54,6 +55,7 @@ class Observation(BaseModel):
     photo_version: str | None = None
     photo_offset: float | None = None
     photo_source: str | None = None
+    review_status: Literal["unreviewed", "confirmed", "corrected", "needs_review", "not_a_bird"] = "unreviewed"
 
 
 def canonical(value):
@@ -74,7 +76,7 @@ class Store:
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 5:
+            if version > 6:
                 raise RuntimeError("Database newer than this release; restore matching backup")
             if version == 0:
                 db.executescript("""
@@ -208,6 +210,20 @@ class Store:
                 COMMIT;
                 """)
 
+            if version < 6:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                ALTER TABLE observations ADD COLUMN review_status TEXT NOT NULL DEFAULT 'unreviewed';
+                UPDATE observations SET review_status='corrected' WHERE corrected=1 AND corrected_species IS NOT NULL;
+                CREATE TABLE review_frames (
+                    observation_id INTEGER PRIMARY KEY REFERENCES observations(id),
+                    captured_at REAL NOT NULL, digest TEXT NOT NULL, data BLOB NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS obs_event ON observations(site,camera,event_id);
+                PRAGMA user_version=6;
+                COMMIT;
+                """)
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=15)
@@ -239,6 +255,26 @@ class Store:
                   capture.species_score, capture.detection_score, capture.model, capture.has_frame,
                   capture.has_clip, capture.hidden)
         with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # A Frigate candidate and a later species result describe one
+            # observation. Keep the original journal ID, edits and media.
+            if capture.event_id and capture.provider in ("frigate", "yawamf"):
+                existing = db.execute(
+                    "SELECT * FROM observations WHERE site=? AND camera=? AND event_id=? "
+                    "AND provider IN ('frigate','yawamf') ORDER BY provider='yawamf' DESC,id LIMIT 1",
+                    (capture.site, capture.camera, capture.event_id),
+                ).fetchone()
+                if existing and capture.provider == "frigate" and existing["provider"] == "yawamf":
+                    oid = existing["id"]
+                    db.execute("UPDATE observations SET start=COALESCE(?,start),end=COALESCE(?,end), "
+                               "has_frame=MAX(has_frame,?),has_clip=MAX(has_clip,?) WHERE id=?",
+                               (capture.start,capture.end,capture.has_frame,capture.has_clip,oid))
+                    db.execute("INSERT OR IGNORE INTO revisions VALUES (?,?,?,?)",
+                               (oid,digest,time.time(),payload))
+                    return oid
+                if existing and capture.provider == "yawamf" and existing["provider"] == "frigate":
+                    db.execute("UPDATE observations SET provider=?,source_id=? WHERE id=?",
+                               (capture.provider,capture.source_id,existing["id"]))
             db.execute("""
               INSERT INTO observations(site,provider,source_id,camera,event_id,observed_at,start,end,
                 provider_species,species_score,detection_score,model,has_frame,has_clip,hidden)
@@ -248,7 +284,8 @@ class Store:
                 start=COALESCE(excluded.start,observations.start),
                 end=COALESCE(excluded.end,observations.end),provider_species=excluded.provider_species,
                 species_score=excluded.species_score,detection_score=excluded.detection_score,
-                model=excluded.model,has_frame=excluded.has_frame,has_clip=excluded.has_clip,
+                model=excluded.model,has_frame=MAX(observations.has_frame,excluded.has_frame),
+                has_clip=MAX(observations.has_clip,excluded.has_clip),
                 hidden=excluded.hidden
             """, fields)
             oid = db.execute("SELECT id FROM observations WHERE site=? AND provider=? AND source_id=?",
@@ -293,6 +330,8 @@ class Store:
 
     def list(self, site, limit=50, before=None, species=None, favorite=False, unknown=False, start=None, end=None, account="owner"):
         where, values = ["site=?", "hidden=0"], [site]
+        if account == "guest":
+            where.append("review_status!='not_a_bird'")
         if before is not None:
             with self.connect() as db:
                 cursor = db.execute("SELECT observed_at,id FROM observations WHERE site=? AND id=?",
@@ -321,6 +360,8 @@ class Store:
 
     def journal_days(self, site, zone, species=None, favorite=False, unknown=False, account="owner"):
         where, args = ["site=?", "hidden=0"], [site]
+        if account == "guest":
+            where.append("review_status!='not_a_bird'")
         if species is not None:
             where.append("(CASE WHEN corrected THEN corrected_species ELSE provider_species END)=?")
             args.append(species)
@@ -339,7 +380,7 @@ class Store:
         with self.connect() as db:
             row = db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE site=? AND id=? AND hidden=0",
                              (site, oid)).fetchone()
-            return self.account_view(db, row, account) if row else None
+            return self.account_view(db, row, account) if row and (account != "guest" or row["review_status"] != "not_a_bird") else None
 
     def edit(self, site, oid, changes, account="owner"):
         with self.connect() as db:
@@ -355,23 +396,25 @@ class Store:
                     db.execute("UPDATE personal_observations SET " + ",".join(f"{k}=?" for k in personal) + " WHERE account=? AND observation_id=?", (*personal.values(), account, oid))
                 changes = updates.copy()
             if "species" in updates:
+                updates.setdefault("review_status", "corrected" if updates["species"] else "needs_review")
                 updates["corrected"] = True
                 updates["corrected_species"] = updates.pop("species")
             if updates.pop("reset_species", False):
                 updates["corrected"] = False
                 updates["corrected_species"] = None
+                updates["review_status"] = "unreviewed"
             if updates:
                 db.execute("UPDATE observations SET " + ",".join(f"{k}=?" for k in updates)
                            + " WHERE id=?", (*updates.values(), oid))
                 db.execute("INSERT INTO annotations(observation_id,created_at,payload) VALUES (?,?,?)",
-                           (oid, time.time(), canonical(changes)))
+                           (oid, time.time(), canonical({**changes, "actor": account, "review_status": updates.get("review_status",row["review_status"]), "provider_species": row["provider_species"], "species_score": row["species_score"], "model": row["model"], "event_id": row["event_id"]})))
             return self.account_view(db, db.execute("SELECT observations.*, EXISTS(SELECT 1 FROM frames WHERE observation_id=observations.id) AS preserved_frame, EXISTS(SELECT 1 FROM clips WHERE observation_id=observations.id) AS preserved_clip, (SELECT digest FROM chosen_photos WHERE observation_id=observations.id) AS photo_version, (SELECT clip_offset FROM chosen_photos WHERE observation_id=observations.id) AS photo_offset, (SELECT json_extract(payload,'$.photo_source') FROM annotations WHERE observation_id=observations.id AND json_extract(payload,'$.chosen_photo') IS NOT NULL ORDER BY id DESC LIMIT 1) AS photo_source FROM observations WHERE id=?", (oid,)).fetchone(), account)
 
     def stats(self, site):
         with self.connect() as db:
             rows = db.execute("""
               SELECT CASE WHEN corrected THEN corrected_species ELSE provider_species END AS species,
-                     COUNT(*) AS captures FROM observations WHERE site=? AND hidden=0
+                     COUNT(*) AS captures FROM observations WHERE site=? AND hidden=0 AND review_status!='not_a_bird'
               GROUP BY species ORDER BY captures DESC
             """, (site,)).fetchall()
             return [dict(row) for row in rows]
@@ -384,19 +427,19 @@ class Store:
                        COUNT(DISTINCT CASE WHEN corrected THEN corrected_species
                                            ELSE provider_species END) AS species
                 FROM observations
-                WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
+                WHERE site=? AND hidden=0 AND review_status!='not_a_bird' AND observed_at>=? AND observed_at<?
             """, (site, start, end)).fetchone()
             favorites = counts["favorites"]
             if account != "owner":
                 favorites = 0 if account == "guest" else db.execute(
-                    "SELECT COUNT(*) FROM personal_observations p JOIN observations o ON o.id=p.observation_id WHERE p.account=? AND p.favorite=1 AND o.site=? AND o.hidden=0 AND o.observed_at>=? AND o.observed_at<?",
+                    "SELECT COUNT(*) FROM personal_observations p JOIN observations o ON o.id=p.observation_id WHERE p.account=? AND p.favorite=1 AND o.site=? AND o.hidden=0 AND o.review_status!='not_a_bird' AND o.observed_at>=? AND o.observed_at<?",
                     (account, site, start, end),
                 ).fetchone()[0]
             activity = [0] * buckets
             rows = db.execute("""
                 SELECT CAST((observed_at-?)/? AS INTEGER) AS bucket, COUNT(*) AS captures
                 FROM observations
-                WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
+                WHERE site=? AND hidden=0 AND review_status!='not_a_bird' AND observed_at>=? AND observed_at<?
                 GROUP BY bucket
             """, (start, width, site, start, end))
             for row in rows:
@@ -438,7 +481,7 @@ class Store:
             if not db.execute("SELECT 1 FROM observations WHERE site=? AND id=? AND hidden=0",
                               (site, oid)).fetchone():
                 raise LookupError("Observation not found")
-            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+            used = db.execute("SELECT (SELECT COALESCE(SUM(length(data)),0) FROM frames)+(SELECT COALESCE(SUM(length(data)),0) FROM review_frames)").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos WHERE observation_id!=? OR ?!=\'owner\'", (oid, account)).fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM personal_covers WHERE observation_id!=? OR account!=?", (oid, account)).fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM gallery_photos").fetchone()[0]
@@ -496,7 +539,7 @@ class Store:
             if existing:
                 pid = existing[0]
             else:
-                used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+                used = db.execute("SELECT (SELECT COALESCE(SUM(length(data)),0) FROM frames)+(SELECT COALESCE(SUM(length(data)),0) FROM review_frames)").fetchone()[0]
                 for table in ("chosen_photos", "gallery_photos", "personal_covers"):
                     used += db.execute(f"SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM {table}").fetchone()[0]
                 if used + len(data) + len(thumbnail) > budget:
@@ -527,7 +570,7 @@ class Store:
             rows = db.execute("""
                 SELECT observed_at, CASE WHEN corrected THEN corrected_species ELSE provider_species END AS species,
                        COUNT(*) AS captures
-                FROM observations WHERE site=? AND hidden=0 AND observed_at>=? AND observed_at<?
+                FROM observations WHERE site=? AND hidden=0 AND review_status!='not_a_bird' AND observed_at>=? AND observed_at<?
                 GROUP BY observed_at, species ORDER BY observed_at
             """, (site, start, end))
             return [dict(row) for row in rows]
@@ -537,7 +580,7 @@ class Store:
             rows = db.execute("""
                 SELECT id, title, observed_at, start, end,
                        CASE WHEN corrected THEN corrected_species ELSE provider_species END AS species
-                FROM observations WHERE site=? AND hidden=0 AND (
+                FROM observations WHERE site=? AND hidden=0 AND review_status!='not_a_bird' AND (
                     (observed_at>=? AND observed_at<?)
                     OR (start IS NOT NULL AND end IS NOT NULL AND start<? AND end>?)
                 ) ORDER BY observed_at,id LIMIT ?
@@ -560,7 +603,7 @@ class Store:
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM frames WHERE observation_id=?", (oid,)).fetchone():
                 return
-            used = db.execute("SELECT COALESCE(SUM(length(data)),0) FROM frames").fetchone()[0]
+            used = db.execute("SELECT (SELECT COALESCE(SUM(length(data)),0) FROM frames)+(SELECT COALESCE(SUM(length(data)),0) FROM review_frames)").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM chosen_photos").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM gallery_photos").fetchone()[0]
             used += db.execute("SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM personal_covers").fetchone()[0]
@@ -568,6 +611,24 @@ class Store:
                 raise ValueError("Frame preservation budget reached")
             db.execute("INSERT INTO frames VALUES (?,?,?,?,?,?)",
                        (oid, requested_at, time.time(), digest, media_type, data))
+
+    def review_frame(self, oid):
+        with self.connect() as db:
+            row = db.execute("SELECT * FROM review_frames WHERE observation_id=?", (oid,)).fetchone()
+            return dict(row) if row else None
+
+    def preserve_review_frame(self, oid, data, budget):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM review_frames WHERE observation_id=?", (oid,)).fetchone():
+                return
+            used = db.execute("SELECT (SELECT COALESCE(SUM(length(data)),0) FROM frames)+(SELECT COALESCE(SUM(length(data)),0) FROM review_frames)").fetchone()[0]
+            for table in ("chosen_photos", "gallery_photos", "personal_covers"):
+                used += db.execute(f"SELECT COALESCE(SUM(length(data)+length(thumbnail)),0) FROM {table}").fetchone()[0]
+            if used + len(data) > budget:
+                raise ValueError("Frame preservation budget reached")
+            db.execute("INSERT INTO review_frames VALUES (?,?,?,?)",
+                       (oid, time.time(), hashlib.sha256(data).hexdigest(), data))
 
     def clip_info(self, oid):
         with self.connect() as db:

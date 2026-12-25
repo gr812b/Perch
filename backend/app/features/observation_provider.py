@@ -91,6 +91,24 @@ class Upstream:
             offset = next_offset
         raise RuntimeError("Provider page bound exceeded; reduce backfill window")
 
+    def bird_events(self, start, end):
+        response = self.client.get(self.settings.frigate + "/api/events", params={
+            "cameras": self.settings.camera, "labels": "bird", "after": start,
+            "before": end, "limit": 500, "include_thumbnails": 0,
+        })
+        response.raise_for_status()
+        rows = response.json()
+        if not isinstance(rows, list):
+            raise TypeError("Expected Frigate event list")
+        if len(rows) >= 500:
+            if end - start < 1:
+                raise ValueError("Frigate event density exceeds bounded polling")
+            middle = (start + end) / 2
+            yield from self.bird_events(start, middle)
+            yield from self.bird_events(middle - .001, end)
+        else:
+            yield from rows
+
     def event(self, event_id):
         if not event_id:
             return None
@@ -184,6 +202,23 @@ def normalize(settings, raw, event):
     )
 
 
+def frigate_capture(settings, raw):
+    event_id = raw.get("id")
+    if (raw.get("camera") != settings.camera or raw.get("label") != "bird"
+            or raw.get("false_positive") or not isinstance(event_id, str)
+            or not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?-[A-Za-z0-9_-]{1,128}", event_id)):
+        return None
+    observed = float(raw["start_time"])
+    if settings.import_from is not None and observed < settings.import_from:
+        return None
+    return Capture(site=settings.site, provider="frigate", source_id=event_id,
+                   camera=settings.camera, event_id=event_id, observed_at=observed,
+                   start=observed, end=raw.get("end_time"),
+                   detection_score=(raw.get("data") or {}).get("top_score"),
+                   has_frame=bool(raw.get("has_snapshot") or raw.get("has_clip")),
+                   has_clip=bool(raw.get("has_clip")))
+
+
 def coverage(intervals, start, end):
     spans = sorted((max(start, float(i["start_time"])), min(end, float(i["end_time"])))
                    for i in intervals)
@@ -229,9 +264,37 @@ class Sync:
                 raise ValueError("Sync range precedes configured source boundary")
             if end is None or not start < end or end-start > 86400:
                 raise ValueError("Sync range must be positive and at most 24 hours")
-            count, frames, frame_errors = 0, 0, 0
+            count, frames, frame_errors, candidates = 0, 0, 0, 0
+            direct_error = None
             self.store.set_state(self.key + ":status", {"state": "running", "start": start, "end": end})
             try:
+                # Independent cursor: the first upgrade catches missed detections
+                # within the existing import boundary, even if YA-WAMF is behind.
+                direct_key = self.key + ":frigate_watermark"
+                direct_start, direct_end = start, end
+                if automatic:
+                    previous = self.store.get_state(direct_key)
+                    direct_start = previous - self.settings.overlap if previous is not None else now - min(self.settings.lookback, 86400)
+                    if self.settings.import_from is not None:
+                        direct_start = max(direct_start, self.settings.import_from)
+                    direct_end = min(now - 5, direct_start + 3600) if previous is not None else now - 5
+                if direct_end > direct_start:
+                    try:
+                        for raw in self.upstream.bird_events(direct_start, direct_end):
+                            if self.stop.is_set():
+                                raise RuntimeError("Sync interrupted")
+                            capture = frigate_capture(self.settings, raw)
+                            if capture is not None:
+                                self.store.ingest(capture, {"frigate_event": raw,
+                                                            "declared_replay_profile": self.settings.replay_profile})
+                                candidates += 1
+                        if automatic:
+                            self.store.set_state(direct_key, direct_end)
+                    except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
+                        # Keep the existing classifier importer working if the
+                        # recorder listing is temporarily unavailable.
+                        direct_error = type(exc).__name__
+                        logging.getLogger(__name__).warning("Frigate candidate sync failed: %s", direct_error)
                 for raw in self.upstream.events(start, end):
                     if self.stop.is_set():
                         raise RuntimeError("Sync interrupted")
@@ -253,7 +316,8 @@ class Sync:
                 if automatic:
                     self.store.set_state(self.key + ":watermark", end)
                 status = {"state": "ok", "start": start, "end": end, "processed": count,
-                          "preserved_frames": frames, "frame_errors": frame_errors, "finished": time.time()}
+                          "preserved_frames": frames, "frame_errors": frame_errors, "finished": time.time(),
+                          "frigate_processed": candidates, "frigate_error": direct_error}
             except Exception as exc:
                 # Avoid leaking URLs, credentials or raw provider data.
                 status = {"state": "error", "error": type(exc).__name__, "processed": count,

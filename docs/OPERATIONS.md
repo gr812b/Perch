@@ -64,3 +64,36 @@ The live player exposes a rolling rewind bar using actual available browser medi
 The existing owner password and cookie remain valid. Dad is the owner; admin and shared guest are optional separate password hashes (PERCH_ADMIN_PASSWORD_HASH and PERCH_GUEST_PASSWORD_HASH). Use the same offline hash-password command for each; never put plaintext credentials into the Compose file or Git. Changing/removing one hash invalidates that account's sessions without invalidating the other accounts. Guests are read-only, cannot access private gallery images, notes, titles, chosen covers, favorites, raw evidence or arbitrary archive intervals, and cannot mutate observations or sounds. Guest sign-in is controlled by the guest password hash, independently of the replay profile. Replay export protections remain in place. Camera viewing, linked observation media, sounds and aggregated statistics are shared; scientific species corrections and original recording preservation are shared. Both writable accounts have separate favorites, notes, titles, covers, photo galleries and sound favorites. Private collections and original media share the existing storage budgets.
 
 Schema v5 preserves existing owner fields and gallery IDs/media, adding separate account-owned collections. Take a verified SQLite backup before first deployment; a v4 binary cannot open the migrated database. Restore only into a fresh volume if rollback requires restoring the pre-migration database. In production, add the two new optional environment entries to the Compose service and .env, then recreate API/web with matching validated images. No new services or volumes. Administration of account passwords is through the server configuration; advanced science/diagnostics views are future work. Sign in with usernames dad (or owner), admin, and guest. Use a unique guest password; ensure you have permission to share the footage, including any replay dataset, with the intended viewers.
+
+### Installed-camera review and diagnostics
+
+The journal now keeps qualifying Frigate bird events even when YA-WAMF
+abstains. Its separate Frigate cursor initially catches up within the
+configured import cutoff and lookback; the existing journal IDs, annotations
+and provider revisions survive enrichment. Human review never trains a model
+automatically. Reviewed labels can be exported one observation at a time
+with an archived clean detector snapshot, immutable source revisions and
+annotation history (including an encounter ID and UTC day for grouping train/test
+splits). If snapshot retention or the shared frame budget prevents preservation,
+the label is still saved, but export explicitly fails. A non-bird review remains
+in the owner's journal for reconsideration and does not count as a sighting.
+Back up the journal before upgrading to schema 6; an older image cannot open
+the upgraded database.
+
+Guest live playback is video-only on both MSE and HLS. The relay negotiates
+a separate video-only muxer and validates the media tracks; guest HLS cannot
+read sessions issued to other roles. Sounds and recorded observations are
+unchanged. Admin-only detection debug uses the recorder's annotated current
+frame and effective detection statistics rather than modifying the live 4K feed.
+
+Optional optical controls are server-side and use the camera's native Reolink
+CGI over the existing private route. Set `PERCH_CAMERA_CONTROL_URL`,
+`PERCH_CAMERA_CONTROL_USERNAME`, and `PERCH_CAMERA_CONTROL_PASSWORD` in the
+protected production .env and recreate the API using the matching Compose
+configuration. Enable the camera's HTTPS API if needed. Certificate
+verification defaults to true; if the camera only offers a self-signed
+certificate, explicitly opt out using `PERCH_CAMERA_CONTROL_VERIFY_TLS=false`
+only on the trusted private route. Never expose the camera's CGI publicly.
+Controls report unavailable rather than guessing undocumented lens ranges.
+Test readback and small zoom/focus adjustments on the actual firmware before
+relying on them. Changes affect everyone and the recorded field of view.

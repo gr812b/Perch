@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 
+from app.features.camera import router as camera_router
 from app.features.health import router as health_router
 from app.features.live import router as live_router
 from app.features.media_derivatives import Derivatives
@@ -31,6 +32,8 @@ async def lifespan(app):
     app.state.warm_streams = {quality: WarmLive(settings, camera)
                               for quality, camera in settings.live_streams.items()}
     app.state.warm_live = app.state.warm_streams['original']
+    app.state.guest_streams = {quality: WarmLive(settings, camera, video_only=True)
+                               for quality, camera in settings.live_streams.items()} if settings.guest_password_hash else {}
     for stream in app.state.warm_streams.values():
         stream.start()
     app.state.sync = Sync(store, settings, upstream)
@@ -40,7 +43,7 @@ async def lifespan(app):
     try:
         yield
     finally:
-        await asyncio.gather(*(stream.close() for stream in app.state.warm_streams.values()))
+        await asyncio.gather(*(stream.close() for stream in (*app.state.warm_streams.values(), *app.state.guest_streams.values())))
         app.state.sounds.close()
         app.state.sync.close()
 
@@ -60,5 +63,6 @@ async def private_cache(request: Request, call_next):
 app.include_router(health_router)
 app.include_router(observation_router)
 app.include_router(live_router)
+app.include_router(camera_router)
 
 app.include_router(sounds_router)

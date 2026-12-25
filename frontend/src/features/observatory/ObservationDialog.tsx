@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
-import { ActionIcon, Alert, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
+import { ActionIcon, Alert, Autocomplete, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2 } from '@tabler/icons-react';
 import { FrameTimeline } from './FrameTimeline';
 import { PlayerControls } from './PlayerControls';
@@ -14,6 +14,7 @@ type Edit = components['schemas']['Edit'];
 type Candidate = {offset:number; jpeg:string; thumbnail:string; full:string};
 type GalleryPhoto=components['schemas']['GalleryPhoto'];
 const mutation={'X-Perch-Request':'1'};
+const LOCAL_BIRDS=['American Crow','American Goldfinch','American Robin','American Tree Sparrow','Black-capped Chickadee','Blue Jay','Brown Creeper','Canada Goose','Cedar Waxwing','Common Grackle','Dark-eyed Junco','Downy Woodpecker','European Starling','Evening Grosbeak','Hairy Woodpecker','House Finch','House Sparrow','Mourning Dove','Northern Cardinal','Northern Flicker','Pileated Woodpecker','Pine Siskin','Purple Finch','Red-breasted Nuthatch','Red-winged Blackbird','Rock Pigeon','Sharp-shinned Hawk','Song Sparrow','White-breasted Nuthatch','White-throated Sparrow','Yellow-bellied Sapsucker'];
 function jpeg(video: HTMLVideoElement,maxWidth:number,maxLength:number) {
   if(!video.videoWidth||!video.videoHeight||video.readyState<2)throw new Error('Video frame unavailable');
   const canvas=document.createElement('canvas');
@@ -44,8 +45,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const [editing,setEditing]=useState(false);
   const [note,setNote]=useState(item.note);
   const [species,setSpecies]=useState(item.species??'');
+  const [knownSpecies,setKnownSpecies]=useState<string[]>([]);
+  useEffect(()=>{if(readOnly)return;let active=true;void Promise.resolve(api.GET('/api/counts')).then(r=>{if(active&&r?.data)setKnownSpecies(r.data.flatMap(v=>v.species?[v.species]:[]));}).catch(()=>{});return()=>{active=false;};},[readOnly]);
   const [advanced,setAdvanced]=useState(false);
-  const [box,setBox]=useState(!item.photo_version);
+  const [box,setBox]=useState(false);
   const [photoError,setPhotoError]=useState(false);
   const [clipError,setClipError]=useState(false);
   const [ready,setReady]=useState(false);
@@ -156,10 +159,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   }
   async function fullscreen(){if(!await expandMedia(stage.current))setExpanded(v=>!v);}
   function retryVideo(){
-    setClipError(false);setShowStill(false);setReady(false);setBuffering(true);setRetry(x=>x+1);
+    setClipError(false);setShowStill(false);setBox(false);setReady(false);setBuffering(true);setRetry(x=>x+1);
   }
   function toggleStill(){
-    video.current?.pause();setCoverEdit(false);setFeedback('');setShowStill(v=>!v);
+    video.current?.pause();setCoverEdit(false);setFeedback('');setBox(false);setShowStill(v=>!v);
   }
 
   async function action(kind:'edit'|'frame'|'clip'|'photo',changes?:Partial<Edit>,frame?:Candidate){
@@ -210,10 +213,10 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     {error&&<Alert color="red">{error}</Alert>}
     <div ref={stage} className={"observation-media-stage"+(expanded?" media-expanded":"")}>
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
-      {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>setBox(false)}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
+      {!useClip&&(photoError?<div className="dialog-photo-unavailable"><IconPhoto size={30}/><Text size="sm" c="dimmed">Photo unavailable</Text>{box&&<Button size="xs" variant="default" onClick={()=>{setBox(false);setShowStill(true);}}>Show unmarked photo</Button>}{item.preserved_frame&&<a href={base+'/frame'}>Original frame</a>}</div>
         :<img className="dialog-photo" src={photoSrc} alt={box?'Tracked bird with detection box':observationTitle(item)} onError={()=>setPhotoError(true)}/>)}
       {hasClip&&<video className="dialog-video" ref={video} tabIndex={0} data-autofocus={useClip||undefined} playsInline preload="auto" poster={poster} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
-        onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){if(Number.isFinite(v.duration))v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
+        onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){if(Number.isFinite(v.duration))v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing&&useClip)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
         onPause={mediaReady}
         onSeeking={()=>{setReady(false);setBuffering(true);}}
         onSeeked={mediaReady}
@@ -250,13 +253,29 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
         <Menu.Item leftSection={<IconDownload size={16}/>} onClick={()=>void exportCurrent(false,true)}>Download video</Menu.Item>
         {allowShare&&<Menu.Item leftSection={<IconShare2 size={16}/>} disabled={mediaBusy} onClick={()=>void exportCurrent(true,true)}>Share video</Menu.Item>}
       </Menu.Dropdown></Menu>}
-      {!useClip&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>setBox(e.currentTarget.checked)}/>}
+      <Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>{
+        const checked=e.currentTarget.checked;video.current?.pause();setCoverEdit(false);setBox(checked);
+        setShowStill(checked);
+      }}/>
     </Group>
     {coverEdit&&useClip&&<Group className="cover-edit-panel" justify="space-between" gap="sm">
       <Text size="sm" fw={500}>Seek to the frame you want as the cover.</Text>
       <Group gap="xs"><Button size="xs" variant="default" onClick={()=>setCoverEdit(false)}>Cancel</Button><Button size="xs" disabled={photoDisabled} loading={busy} onClick={()=>void saveCover()}>Save cover</Button></Group>
     </Group>}
-    {!readOnly&&<><Textarea label="Notes" placeholder="Add a note..." value={note} maxLength={4000} onChange={e=>setNote(e.currentTarget.value)} autosize minRows={2}/>
+    {!readOnly&&<><Stack gap="xs" className="cover-edit-panel">
+      <Group justify="space-between"><Text fw={500} size="sm">Species identification</Text><Text c="dimmed" size="xs">{item.review_status==='not_a_bird'?'Not a bird':item.review_status==='needs_review'?'Needs review':item.review_status==='confirmed'?'Confirmed':item.review_status==='corrected'?'Corrected':'Not reviewed'}</Text></Group>
+      <Autocomplete label="Choose species" placeholder="Search birds or enter a name" value={species} maxLength={160}
+        data={[...new Set([...(item.provider_species?[item.provider_species]:[]),...knownSpecies,...LOCAL_BIRDS])].sort()}
+        limit={8} onChange={setSpecies}/>
+      <Group gap="xs">
+        {item.provider_species&&<Button variant="light" size="xs" disabled={busy} onClick={async()=>{if(await action('edit',{species:item.provider_species,review_status:'confirmed'}))setSpecies(item.provider_species??'');}}>Confirm {item.provider_species}</Button>}
+        <Button variant="filled" size="xs" disabled={busy||!species.trim()} onClick={()=>void action('edit',{species:species.trim(),review_status:'corrected'})}>Save identification</Button>
+        <Button variant="default" size="xs" disabled={busy} onClick={async()=>{if(await action('edit',{species:null,review_status:'needs_review'}))setSpecies('');}}>I don't know / needs review</Button>
+        <Button variant="subtle" color="gray" size="xs" disabled={busy} onClick={async()=>{if(await action('edit',{species:null,review_status:'not_a_bird'}))setSpecies('');}}>Not a bird</Button>
+        {item.corrected&&<Button variant="subtle" size="xs" disabled={busy} onClick={async()=>{if(await action('edit',{reset_species:true}))setSpecies(item.provider_species??'');}}>Use provider result</Button>}
+      </Group>
+      {item.review_status&&item.review_status!=='unreviewed'&&<Text size="xs" c="dimmed">{item.preserved_frame?'Original frame kept with review':'Review saved; original frame not archived'}</Text>}
+    </Stack><Textarea label="Notes" placeholder="Add a note..." value={note} maxLength={4000} onChange={e=>setNote(e.currentTarget.value)} autosize minRows={2}/>
     {note!==item.note&&<Group justify="end"><Button size="xs" loading={busy} onClick={()=>void action('edit',{note})}>Save note</Button></Group>}
     <Button size="compact-sm" variant="subtle" color="gray" onClick={()=>setAdvanced(v=>!v)} style={{alignSelf:'flex-start'}}>{advanced?'Hide detection details':'Detection details'}</Button>
     <Collapse in={advanced}><Stack gap="xs">
@@ -266,9 +285,12 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
       </Group>
       <Text size="xs" c="dimmed">Provider: {item.provider_species??'Unknown'} · {item.model??'Unreported model'}</Text>
       <Text size="xs" c="dimmed">Species score: {item.species_score==null?'—':Math.round(item.species_score*100)+'%'} · Detection: {item.detection_score==null?'—':Math.round(item.detection_score*100)+'%'}</Text>
-      <TextInput label="Correct species" value={species} maxLength={160} onChange={e=>setSpecies(e.currentTarget.value)}/>
-      <Group><Button variant="default" size="xs" disabled={busy} onClick={()=>void action('edit',{species:species.trim()||null})}>Save correction</Button>{item.corrected&&<Button variant="subtle" size="xs" disabled={busy} onClick={async()=>{if(await action('edit',{reset_species:true}))setSpecies(item.provider_species??'');}}>Use provider result</Button>}</Group>
+
       <a href={base+'/frame'} target="_blank" rel="noreferrer">Original recording frame</a>
+      {['confirmed','corrected','not_a_bird'].includes(item.review_status??'')&&<Button size="xs" variant="default" onClick={async()=>{
+        try{const r=await fetch(base+'/review-export');if(!r.ok)throw Error();const url=URL.createObjectURL(await r.blob());const a=document.createElement('a');a.href=url;a.download='perch-review-'+item.id+'.zip';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+        catch{setError('Matching detection snapshot was not archived; training example unavailable.');}
+      }}>Export reviewed example</Button>}
     </Stack></Collapse></>}
   </Stack>;
 }

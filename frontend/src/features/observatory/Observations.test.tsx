@@ -11,7 +11,7 @@ import type { Observation } from './ObservationMedia';
 vi.mock('../../api/client', () => ({api:{GET:vi.fn(),PATCH:vi.fn(),DELETE:vi.fn(),POST:vi.fn()}}));
 const get=vi.mocked(api.GET);
 const patch=vi.mocked(api.PATCH);
-const bird:Observation={id:7,site:'lab',provider:'test',source_id:'7',camera:'backyard',event_id:'123-abc',
+const bird:Observation={review_status:"unreviewed",id:7,site:'lab',provider:'test',source_id:'7',camera:'backyard',event_id:'123-abc',
   observed_at:1234,start:1230,end:1240,provider_species:'Jay',species:'Jay',species_score:.8,detection_score:.9,model:'test',
   favorite:false,corrected:false,note:'',has_frame:true,has_clip:false,preserved_frame:false,preserved_clip:false,title:'Morning jay',photo_version:'photo-digest'};
 afterEach(()=>{cleanup();get.mockReset();patch.mockReset();vi.restoreAllMocks();vi.unstubAllGlobals();});

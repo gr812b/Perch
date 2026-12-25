@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 
-from .warm_live import ViewerTimeline
+from .warm_live import ViewerTimeline, validate_video_fragments, video_only_track
 
 router = APIRouter()
 log = logging.getLogger("uvicorn.error.perch.live")
@@ -35,9 +35,10 @@ async def live(socket: WebSocket):
     state = socket.app.state
     origin = urlsplit(socket.headers.get("origin", ""))
     host = socket.headers.get("host", "")
+    role = await asyncio.to_thread(state.auth.role, socket)
     if (not host or origin.netloc != host or origin.scheme not in ("http", "https")
             or (state.settings.secure_cookie and origin.scheme != "https")
-            or not await asyncio.to_thread(state.auth.logged_in, socket)):
+            or role is None):
         log.info("Live MSE rejected: origin or owner session")
         await socket.close(code=1008)
         return
@@ -45,13 +46,15 @@ async def live(socket: WebSocket):
         await socket.close(code=1011)
         return
     quality = socket.query_params.get('quality', 'original')
-    warm = state.warm_streams.get(quality)
+    warm = (state.guest_streams if role == "guest" else state.warm_streams).get(quality)
     if warm is None:
         await socket.close(code=1008)
         return
     if state.live_slots.locked():
         await socket.close(code=1013)
         return
+    if role == "guest" and warm.task is None:
+        warm.start()
     async with state.live_slots:
         await socket.accept()
         watcher = asyncio.create_task(socket.receive())
@@ -75,7 +78,7 @@ async def live(socket: WebSocket):
             nonlocal recheck
             if time.monotonic() >= recheck:
                 recheck = time.monotonic() + 10
-                return await asyncio.to_thread(state.auth.logged_in, socket)
+                return await asyncio.to_thread(state.auth.role, socket) == role
             return True
 
         try:
@@ -236,14 +239,19 @@ def live_hls_start(request: Request, quality: str = "original"):
     camera = state.settings.live_streams.get(quality)
     if camera is None:
         raise HTTPException(404, "Live quality unavailable")
-    data = live_hls_fetch(state, "/api/stream.m3u8", {"src": camera, "mp4": ""}, 65536)
+    account = state.auth.require(request)
+    params = {"src": camera, "mp4": ""}
+    if account == "guest":
+        # go2rtc 1.9.14: mp4 takes precedence over video/audio filters.
+        params = {"src": camera, "video": "h264,h265"}
+    data = live_hls_fetch(state, "/api/stream.m3u8", params, 65536)
     try:
         playlist, sid = live_hls_playlist(data.decode("utf-8"))
     except ValueError as exc:
         raise HTTPException(502, "Invalid live playlist") from exc
     upstream = state.upstream
     with upstream.live_hls_lock:
-        upstream.live_hls_sessions[sid] = time.monotonic()
+        upstream.live_hls_sessions[sid] = (time.monotonic(), account, None)
         upstream.live_hls_sessions.move_to_end(sid)
         while len(upstream.live_hls_sessions) > 16:
             upstream.live_hls_sessions.popitem(last=False)
@@ -256,18 +264,40 @@ def live_hls_segment(filename: str, request: Request, id: str, n: str | None = N
     if (filename not in HLS_FILES or not re.fullmatch(r"[A-Za-z0-9]{8,64}", id)
             or (n is not None and not re.fullmatch(r"[0-9]{1,12}", n))):
         raise HTTPException(404, "Live media unavailable")
+    account = state.auth.require(request)
     upstream = state.upstream
     with upstream.live_hls_lock:
         stamp = upstream.live_hls_sessions.get(id)
-        if stamp is None or time.monotonic() - stamp > 30:
+        if stamp is None or time.monotonic() - stamp[0] > 30:
             upstream.live_hls_sessions.pop(id, None)
             raise HTTPException(404, "Live session expired")
-        upstream.live_hls_sessions[id] = time.monotonic()
+        if stamp[1] != account:
+            raise HTTPException(404, "Live session unavailable")
+        upstream.live_hls_sessions[id] = (time.monotonic(), account, stamp[2])
         upstream.live_hls_sessions.move_to_end(id)
     params = {"id": id}
     if n is not None:
         params["n"] = n
+    if account == "guest" and filename == "segment.ts":
+        raise HTTPException(404, "Video-only live media unavailable")
     data = live_hls_fetch(state, "/api/hls/" + filename, params, 16 * 1024**2)
+    if account == "guest":
+        try:
+            track = stamp[2]
+            if filename == "init.mp4":
+                track = video_only_track(data)
+            elif filename == "segment.m4s":
+                if track is None:
+                    init = live_hls_fetch(state, "/api/hls/init.mp4", {"id": id}, 1024**2)
+                    track = video_only_track(init)
+                validate_video_fragments(data, track)
+            if track is not None:
+                with upstream.live_hls_lock:
+                    session = upstream.live_hls_sessions.get(id)
+                    if session and session[1] == account:
+                        upstream.live_hls_sessions[id] = (session[0], account, track)
+        except ValueError as exc:
+            raise HTTPException(502, "Video-only live media unavailable") from exc
     if filename.endswith(".m3u8"):
         try:
             playlist, _ = live_hls_playlist(data.decode("utf-8"), id)
