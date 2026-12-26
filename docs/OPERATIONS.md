@@ -63,7 +63,7 @@ The live player exposes a rolling rewind bar using actual available browser medi
 
 The existing owner password and cookie remain valid. Dad is the owner; admin and shared guest are optional separate password hashes (PERCH_ADMIN_PASSWORD_HASH and PERCH_GUEST_PASSWORD_HASH). Use the same offline hash-password command for each; never put plaintext credentials into the Compose file or Git. Changing/removing one hash invalidates that account's sessions without invalidating the other accounts. Guests are read-only, cannot access private gallery images, notes, titles, chosen covers, favorites, raw evidence or arbitrary archive intervals, and cannot mutate observations or sounds. Guest sign-in is controlled by the guest password hash, independently of the replay profile. Replay export protections remain in place. Camera viewing, linked observation media, sounds and aggregated statistics are shared; scientific species corrections and original recording preservation are shared. Both writable accounts have separate favorites, notes, titles, covers, photo galleries and sound favorites. Private collections and original media share the existing storage budgets.
 
-Schema v5 preserves existing owner fields and gallery IDs/media, adding separate account-owned collections. Take a verified SQLite backup before first deployment; a v4 binary cannot open the migrated database. Restore only into a fresh volume if rollback requires restoring the pre-migration database. In production, add the two new optional environment entries to the Compose service and .env, then recreate API/web with matching validated images. No new services or volumes. Administration of account passwords is through the server configuration; advanced science/diagnostics views are future work. Sign in with usernames dad (or owner), admin, and guest. Use a unique guest password; ensure you have permission to share the footage, including any replay dataset, with the intended viewers.
+Schema v5 preserves existing owner fields and gallery IDs/media, adding separate account-owned collections. Take a verified SQLite backup before first deployment; a v4 binary cannot open the migrated database. Restore only into a fresh volume if rollback requires restoring the pre-migration database. In production, add the two new optional environment entries to the Compose service and .env, then recreate API/web with matching validated images. No new services or volumes. Administration of account passwords is through the server configuration; the Diagnostics tab is restricted to admin. Sign in with usernames dad (or owner), admin, and guest. Use a unique guest password; ensure you have permission to share the footage, including any replay dataset, with the intended viewers.
 
 ### Installed-camera review and diagnostics
 
@@ -85,6 +85,12 @@ a separate video-only muxer and validates the media tracks; guest HLS cannot
 read sessions issued to other roles. Sounds and recorded observations are
 unchanged. Admin-only detection debug uses the recorder's annotated current
 frame and effective detection statistics rather than modifying the live 4K feed.
+Diagnostics reports capture/processing FPS, inference latency, recording gaps,
+import status and recent bird events; unavailable metrics are not zero.
+Observation detection boxes use timestamped Frigate timeline/path evidence,
+with estimated boxes distinguished from measurements and unavailable intervals
+left unmarked. Existing observations may lack this evidence; the player remains
+usable with or without the overlay.
 
 Optional optical controls are server-side and use the camera's native Reolink
 CGI over the existing private route. Set `PERCH_CAMERA_CONTROL_URL`,

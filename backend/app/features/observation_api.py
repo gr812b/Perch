@@ -21,6 +21,7 @@ from starlette.background import BackgroundTask
 from app.features.media_derivatives import Filmstrip
 from app.features.observation_provider import coverage
 from app.features.observation_store import Observation
+from app.features.tracking import VideoTrack, archive_track
 
 router = APIRouter(prefix="/api", tags=["observatory"])
 
@@ -533,6 +534,30 @@ def event_media_path(item, filename):
 
 def event_clip_path(item):
     return event_media_path(item, "clip.mp4")
+
+
+@router.get("/journal/{oid}/video-track", dependencies=[Depends(auth)])
+def video_track(oid: int, request: Request) -> VideoTrack:
+    item = get_observation(request, oid)
+    state = request.app.state
+    if item.camera != state.settings.camera or not item.event_id or not item.end:
+        return VideoTrack(reason="No finalized recording tracking data.")
+    cached = state.store.get_state(f"{state.settings.site}:{item.camera}:video-track:{item.event_id}")
+    if cached:
+        track = VideoTrack.model_validate(cached)
+        if item.start is not None and abs((item.end-item.start)-(track.duration or 0)) <= .05:
+            return track
+    if not state.settings.frigate:
+        return VideoTrack(reason="Recorder tracking unavailable.")
+    try:
+        event = state.upstream.event(item.event_id)
+        if not event or event.get("camera") != item.camera or event.get("id") != item.event_id:
+            return VideoTrack(reason="Original recorder event is no longer available.")
+        if item.start is None or abs(event["start_time"]-item.start) > .05 or abs(event["end_time"]-item.end) > .05:
+            return VideoTrack(reason="Recording and tracking timestamps do not match.")
+        return archive_track(state.store, state.settings, state.upstream, event, force=True)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise HTTPException(502, "Recorder tracking unavailable") from exc
 
 
 @router.get("/journal/{oid}/snapshot", dependencies=[Depends(auth)], response_class=StreamingResponse)

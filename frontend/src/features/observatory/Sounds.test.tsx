@@ -10,7 +10,7 @@ const get=vi.mocked(api.GET);
 const sound=(id:number,species:string,day:string):components['schemas']['Sound']=>({id,species,provider_species:species,scientific_name:species,observed_at:new Date(day+'T10:00:00').getTime()/1000,start:null,end:null,confidence:.9,model:'BirdNET',source:'camera',has_audio:true,favorite:false,preserved:false});
 const status={configured:true,last_sync:123,sync_error:null};
 const days=[{day:'2026-12-25',detections:81},{day:'2026-12-24',detections:2}];
-afterEach(()=>{cleanup();get.mockReset();});
+afterEach(()=>{cleanup();get.mockReset();localStorage.clear();});
 
 test('acoustic overview uses the aggregate and independent day pagination leaves older dates accessible',async()=>{
   get.mockImplementation(async(path,init)=>{
@@ -44,7 +44,9 @@ test('acoustic overview uses the aggregate and independent day pagination leaves
   await waitFor(()=>expect(get).toHaveBeenCalledWith('/api/sounds/days',{params:{query:expect.objectContaining({species:'Chickadee'})}}));
   fireEvent.click(screen.getByRole('button',{name:'Browse sounds on Dec 24, 2 detections'}));
   await waitFor(()=>expect(get).toHaveBeenCalledWith('/api/sounds/days',{params:{query:expect.objectContaining({start:new Date('2026-12-24T00:00:00').getTime()/1000})}}));
+  await waitFor(()=>expect(get).toHaveBeenCalledWith('/api/sounds/summary',{params:{query:expect.objectContaining({day:'2026-12-24',days:1,species:'Chickadee',confidence:.75})}}));
   const summary=screen.getByRole('heading',{name:'Acoustic activity'}).closest('.sound-summary')! as HTMLElement;
+  fireEvent.click(within(summary).getByRole('button',{name:'Clear date'}));
   fireEvent.click(within(summary).getByText('30 days'));
   await waitFor(()=>expect(get).toHaveBeenCalledWith('/api/sounds/summary',{params:{query:expect.objectContaining({days:30})}}));
 },15000);

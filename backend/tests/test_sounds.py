@@ -137,6 +137,11 @@ def test_acoustic_days_and_summary_use_local_dates_and_independent_cursors(tmp_p
         assert summary["days"] == [{"day": "2026-12-23", "detections": 0}, days[1], days[0]]
         assert summary["hourly"][23] == 1 and summary["hourly"][0] == summary["hourly"][9] == 2
         assert summary["top_species"][0] == {"species": "Jay", "detections": 3}
+        filtered = client.get("/api/sounds/summary", params={**zone, "days": 1, "day": "2026-12-25", "confidence": .9, "species": "Jay"}).json()
+        assert filtered["detections"] == 1 and filtered["hourly"][9] == 1
+        assert filtered["days"] == [{"day": "2026-12-25", "detections": 1}]
+        favorites = client.get("/api/sounds/summary", params={**zone, "days": 3, "day": "2026-12-25", "favorite": True}).json()
+        assert favorites["detections"] == 1 and favorites["hourly"][23] == 1
         assert client.get("/api/sounds/summary", params={"timezone": "invalid"}).status_code == 400
         for sort in ("time", "species", "confidence"):
             query = {"start": start, "end": end, "sort": sort}

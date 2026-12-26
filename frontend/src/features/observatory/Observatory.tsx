@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AppShell, Burger, Button, Group, NavLink, Stack, Text, Title } from '@mantine/core';
-import { IconHome, IconPhoto, IconChartBar, IconLogout, IconHeart, IconMusic } from '@tabler/icons-react';
+import { IconHome, IconPhoto, IconChartBar, IconLogout, IconHeart, IconMusic, IconActivity } from '@tabler/icons-react';
+import { DiagnosticsPage } from './DiagnosticsPage';
 import { SoundsPage } from './SoundsPage';
 import { GalleryPage } from './GalleryPage';
 import { HomePage } from './HomePage';
@@ -24,7 +25,7 @@ export function Observatory(){
   const guest=account==='guest';
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
-  const [tab,setTab]=useState<'Today'|'Journal'|'Explore'|'Gallery'|'Sounds'>('Today');
+  const [tab,setTab]=useState<'Today'|'Journal'|'Explore'|'Gallery'|'Sounds'|'Diagnostics'>('Today');
   const [navOpen,setNavOpen]=useState(false);
   const [revision,setRevision]=useState(0);
   const [galleryRevision,setGalleryRevision]=useState(0);
@@ -79,12 +80,12 @@ export function Observatory(){
     {session==='loading'?<p>Checking connection…</p>:session==='unconfigured'?<p>The owner has not configured access yet.</p>:session==='error'?<><p>Unable to connect.</p><button onClick={()=>void checkSession()}>Retry</button></>:<form onSubmit={login}><label>Username<input type="text" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={username} onChange={e=>{setUsername(e.target.value);setError('');}} required maxLength={64}/></label><label>Password<input type="password" name="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/></label><button disabled={busy||!username.trim()||!password}>Sign in</button></form>}
     {error&&<p role="alert" className="error">{error}</p>}
   </main>;
-  const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Sounds',label:'Sounds',icon:IconMusic},{tab:'Gallery',label:'Gallery',icon:IconHeart},{tab:'Explore',label:'Statistics',icon:IconChartBar}] as const;
+  const navItems=[{tab:'Today',label:'Home',icon:IconHome},{tab:'Journal',label:'Observations',icon:IconPhoto},{tab:'Sounds',label:'Sounds',icon:IconMusic},{tab:'Gallery',label:'Gallery',icon:IconHeart},{tab:'Explore',label:'Statistics',icon:IconChartBar},{tab:'Diagnostics',label:'Diagnostics',icon:IconActivity}] as const;
   return <AppShell navbar={{width:224,breakpoint:'sm',collapsed:{mobile:!navOpen}}} header={{height:{base:52,sm:0}}} padding={{base:'md',md:'xl'}} className="observatory-app">
     <AppShell.Header hiddenFrom="sm"><Group h="100%" px="md"><Burger opened={navOpen} onClick={()=>setNavOpen(v=>!v)} size="sm" aria-label="Toggle navigation"/><Text fw={650}>Perch</Text></Group></AppShell.Header>
     <AppShell.Navbar p="md" className="perch-sidebar">
       <Group gap="xs" mb="xl"><img src="/perch.svg" width={29} height={29} alt=""/><Title order={2} size="h3">Perch</Title></Group>
-      <AppShell.Section grow><Stack gap={3}>{navItems.filter(item=>!guest||item.tab!=='Gallery').map(item=><NavLink key={item.tab} label={item.label} active={tab===item.tab} leftSection={<item.icon size={19} stroke={1.7}/>} onClick={()=>{if(item.tab!=='Journal')setInitialFavorites(false);setTab(item.tab);close();setNavOpen(false);setError('');}}/>)}</Stack>
+      <AppShell.Section grow><Stack gap={3}>{navItems.filter(item=>(!guest||item.tab!=='Gallery')&&(item.tab!=='Diagnostics'||account==='admin')).map(item=><NavLink key={item.tab} label={item.label} active={tab===item.tab} leftSection={<item.icon size={19} stroke={1.7}/>} onClick={()=>{if(item.tab!=='Journal')setInitialFavorites(false);setTab(item.tab);close();setNavOpen(false);setError('');}}/>)}</Stack>
       </AppShell.Section>
       <AppShell.Section>{account!=='owner'&&<Text size="xs" c="dimmed" ta="center" mb="sm">{accountLabel[account]} account</Text>}{account==='owner'&&<Text size="xs" c="dimmed" ta="center" mb="sm">Made for Dad, by Kai.<br/>Christmas 2026</Text>}<Button fullWidth variant="subtle" color="gray" leftSection={<IconLogout size={18}/>} onClick={()=>void logout()}>Sign out</Button></AppShell.Section>
     </AppShell.Navbar>
@@ -94,6 +95,7 @@ export function Observatory(){
       {tab==='Journal'&&<ObservationsPage readOnly={guest} initialFavorites={initialFavorites} onOpen={open} onUnauthorized={unauthorized} revision={revision}/>}
       {tab==='Sounds'&&<SoundsPage readOnly={guest} onUnauthorized={unauthorized} allowShare={allowShare}/>}
       {!guest&&tab==='Gallery'&&<GalleryPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} allowShare={allowShare} revision={galleryRevision}/>}
+      {tab==='Diagnostics'&&account==='admin'&&<DiagnosticsPage onUnauthorized={unauthorized} onOpen={id=>void openId(id)}/>}
       {tab==='Explore'&&<StatisticsPage onOpen={id=>void openId(id)} onUnauthorized={unauthorized} revision={revision}/>}
       <ObservationDialog readOnly={guest} canChooseCover={!guest} item={selected} onClose={close} onChanged={changed} onUnauthorized={unauthorized} allowShare={allowShare} onGalleryChanged={()=>setGalleryRevision(v=>v+1)}/>
     </AppShell.Main>

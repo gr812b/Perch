@@ -16,4 +16,5 @@ test.each(['owner','admin','guest'] as const)('dedication is visible only to Dad
   await screen.findByText('Home ready');
   expect(!!screen.queryByText(/Made for Dad, by Kai/)).toBe(role==='owner');
   expect(!!screen.queryByText(/Christmas 2026/)).toBe(role==='owner');
+  expect(!!screen.queryByText('Diagnostics')).toBe(role==='admin');
 });

@@ -100,7 +100,11 @@ export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnautho
   const [order,setOrder]=useState<Order>('time');
   const [species,setSpecies]=useState('');
   const [date,setDate]=useState('');
-  const [confidence,setConfidence]=useState('0');
+  const [confidence,setConfidence]=useState(()=>{
+    try{const saved=localStorage.getItem('perch.sound-confidence');if(saved&&['0','0.5','0.75','0.9'].includes(saved))return saved;}catch{/* storage unavailable */}
+    return '0.75';
+  });
+  useEffect(()=>{try{localStorage.setItem('perch.sound-confidence',confidence);}catch{/* storage unavailable */}},[confidence]);
   const [favorite,setFavorite]=useState(false);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
@@ -145,14 +149,14 @@ export function SoundsPage({onUnauthorized,allowShare,readOnly=false}:{onUnautho
   function toggle(day:string){setExpanded(old=>{const next=new Set(old);if(next.has(day))next.delete(day);else next.add(day);return next;});}
   return <Stack gap="lg" className="sounds-page">
     <Group justify="space-between"><div><Title order={1} size="h2">Sounds</Title><Text c="dimmed" size="sm">Listen to the backyard, one recording at a time.</Text></div><Tooltip label="Refresh sounds"><ActionIcon size="lg" variant="default" aria-label="Refresh sounds" onClick={()=>setRefresh(x=>x+1)}><IconRefresh size={18}/></ActionIcon></Tooltip></Group>
-    <SoundSummaryPanel refresh={refresh} onUnauthorized={onUnauthorized} onDay={setDate} onSpecies={setSpecies}/>
+    <SoundSummaryPanel refresh={refresh} onUnauthorized={onUnauthorized} onDay={setDate} onSpecies={setSpecies} date={date} {...filters}/>
     <Group justify="space-between"><Title order={2} size="h4">Sound journal</Title><Text size="sm" c="dimmed">{index?.days.reduce((n,d)=>n+d.detections,0).toLocaleString()??'—'} detections</Text></Group>
     <Group align="end" wrap="wrap">
       <Select label="Sort within each day" value={order} onChange={v=>setOrder((v??'time') as Order)} data={[{label:'Chronological',value:'time'},{label:'Species',value:'species'},{label:'Confidence',value:'confidence'}]} />
       <Select label="Species" searchable clearable placeholder="All species" data={[...new Set([...options,...(species?[species]:[])])]} value={species||null} onChange={v=>setSpecies(v??'')}/>
       <TextInput type="date" label="Date" value={date} onChange={e=>setDate(e.currentTarget.value)}/>
       {date&&<Button variant="subtle" onClick={()=>setDate('')}>All dates</Button>}
-      <Select label="Minimum confidence" value={confidence} onChange={v=>setConfidence(v??'0')} data={[{value:'0',label:'Any'},{value:'0.5',label:'50%'},{value:'0.75',label:'75%'},{value:'0.9',label:'90%'}]}/>
+      <Select label="Minimum confidence" value={confidence} onChange={v=>setConfidence(v??'0.75')} data={[{value:'0',label:'Any'},{value:'0.5',label:'50%'},{value:'0.75',label:'75%'},{value:'0.9',label:'90%'}]}/>
       {!readOnly&&<Checkbox label="Favorites" checked={favorite} onChange={e=>setFavorite(e.currentTarget.checked)} mb={9}/>}
     </Group>
     {index&&!index.configured&&<Alert color="gray">BirdNET-Go is not connected. Previously saved sounds remain available.</Alert>}

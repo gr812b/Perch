@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { ActionIcon, Menu, Text, Tooltip } from '@mantine/core';
 import { IconCheck, IconMaximize, IconPlayerPause, IconPlayerPlay, IconPlayerSkipBack, IconPlayerSkipForward, IconSettings, IconVolume, IconVolumeOff } from '@tabler/icons-react';
 
@@ -23,10 +23,10 @@ function formatDelay(seconds:number){
   return '-'+Math.floor(t/60)+':'+String(t%60).padStart(2,'0');
 }
 
-export function PlayerControls({video,quality,qualities,onQuality,onFullscreen,onStep,ready=true,position=0,duration=0,live=false,onLiveSeek,onToggle,audioAllowed=true}:{
+export function PlayerControls({video,quality,qualities,onQuality,onFullscreen,onStep,ready=true,position=0,duration=0,live=false,onLiveSeek,onToggle,audioAllowed=true,hidden=false,extras,onMenuChange}:{
   video:RefObject<HTMLVideoElement|null>;quality:string;qualities:QualityOption[];
   onQuality:(value:string)=>void;onFullscreen:()=>void;onStep?:(direction:number)=>void;
-  audioAllowed?:boolean;ready?:boolean;position?:number;duration?:number;live?:boolean;
+  hidden?:boolean;extras?:ReactNode;onMenuChange?:(open:boolean)=>void;audioAllowed?:boolean;ready?:boolean;position?:number;duration?:number;live?:boolean;
   onLiveSeek?:(at:number,follow:boolean)=>void;onToggle?:(video:HTMLVideoElement)=>void;
 }){
   const [playing,setPlaying]=useState(false);
@@ -73,7 +73,7 @@ export function PlayerControls({video,quality,qualities,onQuality,onFullscreen,o
   },[video,live]);
   const label=qualities.find(option=>option.value===quality)?.label??'Original';
   const behind=rewind?Math.max(0,rewind.edge-rewind.position):0;
-  return <div className={'player-controls'+(live?' has-rewind':'')} role="group" aria-label={live?'Live video controls':'Recording controls'}>
+  return <div className={'player-controls'+(live?' has-rewind':'')+(hidden?' player-controls-hidden':'')} role="group" aria-label={live?'Live video controls':'Recording controls'}>
     {live&&<div className="live-rewind-track"><input type="range" aria-label="Live rewind timeline" aria-valuetext={rewind?behind>1?formatDelay(behind)+' behind live':'Live':'Rewind unavailable'} min={rewind?.start??0} max={rewind?.edge??0} step="any" disabled={!rewind||rewind.edge<=rewind.start} value={rewind?Math.max(rewind.start,Math.min(rewind.edge,rewind.position)):0} onChange={e=>{const at=Number(e.currentTarget.value);onLiveSeek?.(at,false);setRewind(old=>old?{...old,position:at}:old);}}/></div>}
     <Tooltip label={playing?'Pause':ready||live?'Play':'Loading recording'}><ActionIcon variant="transparent" disabled={!live&&!ready&&!playing} aria-label={playing?(live?'Pause live video':'Pause recording'):(live?'Play live video':'Play recording')} onClick={()=>{const v=video.current;if(v)toggle(v);}}>{playing?<IconPlayerPause size={19}/>:<IconPlayerPlay size={19}/>}</ActionIcon></Tooltip>
     {onStep&&<><Tooltip label="Previous frame"><ActionIcon variant="transparent" aria-label="Previous frame" disabled={!ready||position<=0} onClick={()=>onStep(-1)}><IconPlayerSkipBack size={18}/></ActionIcon></Tooltip>
@@ -81,7 +81,8 @@ export function PlayerControls({video,quality,qualities,onQuality,onFullscreen,o
     {audioAllowed&&<Tooltip label={muted?'Unmute':'Mute'}><ActionIcon variant="transparent" aria-label={muted?(live?'Unmute live video':'Unmute recording'):(live?'Mute live video':'Mute recording')} onClick={()=>{const v=video.current;if(v){if(v.volume===0)v.volume=1;v.muted=!muted;setMuted(v.muted);}}}>{muted?<IconVolumeOff size={19}/>:<IconVolume size={19}/>}</ActionIcon></Tooltip>}
     {live&&<><button type="button" className={'live-edge-button'+(rewind&&behind<=1&&playing?' is-current':'')} disabled={!rewind} aria-label="Return to live" title="Return to live" onClick={()=>{if(rewind)onLiveSeek?.(rewind.edge,true);}}><span className="live-edge-dot"/>LIVE</button>{rewind&&behind>1&&<span className="live-rewind-delay" aria-label="Time behind live">{formatDelay(behind)}</span>}</>}
     <span className="player-control-spacer"/>
-    <Menu position="top-end" withinPortal={false} shadow="md">
+    {extras}
+    <Menu position="top-end" withinPortal={false} shadow="md" onChange={onMenuChange}>
       <Menu.Target><button className="player-quality-button" type="button" aria-label={live?'Live quality':'Recording quality'} title={'Quality: '+label}><IconSettings size={19}/><span>{quality==='original'?'Original':quality.toUpperCase()}</span></button></Menu.Target>
       <Menu.Dropdown className="player-quality-menu"><Menu.Label>Quality</Menu.Label>{qualities.map(option=><Menu.Item key={option.value} onClick={()=>onQuality(option.value)} rightSection={option.value===quality?<IconCheck size={16}/>:undefined}>{option.label}</Menu.Item>)}
         {qualities.length===1&&<Text size="xs" c="dimmed" px="sm" py={4}>Only original is available</Text>}
