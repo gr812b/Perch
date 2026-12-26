@@ -71,13 +71,18 @@ def utc(value):
 
 
 class Store:
-    def __init__(self, path):
+    def __init__(self, path, *, migrate=True):
         self.path = Path(path)
+        if not migrate:
+            with self.connect() as db:
+                if db.execute("PRAGMA user_version").fetchone()[0] != 7:
+                    raise RuntimeError("Classifier requires the matching API schema")
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             db.execute("PRAGMA journal_mode=WAL")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 6:
+            if version > 7:
                 raise RuntimeError("Database newer than this release; restore matching backup")
             if version == 0:
                 db.executescript("""
@@ -225,6 +230,21 @@ class Store:
                 COMMIT;
                 """)
 
+            if version < 7:
+                db.executescript("""
+                BEGIN IMMEDIATE;
+                CREATE TABLE classification_jobs (
+                    observation_id INTEGER NOT NULL REFERENCES observations(id),
+                    run_key TEXT NOT NULL, status TEXT NOT NULL,
+                    attempts INTEGER NOT NULL, due REAL NOT NULL,
+                    lease TEXT, result TEXT, published_at REAL, updated_at REAL NOT NULL,
+                    PRIMARY KEY(observation_id,run_key)
+                );
+                CREATE INDEX classification_due ON classification_jobs(run_key,status,due);
+                PRAGMA user_version=7;
+                COMMIT;
+                """)
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=15)
@@ -265,11 +285,13 @@ class Store:
                     "AND provider IN ('frigate','yawamf') ORDER BY provider='yawamf' DESC,id LIMIT 1",
                     (capture.site, capture.camera, capture.event_id),
                 ).fetchone()
-                if existing and capture.provider == "frigate" and existing["provider"] == "yawamf":
+                if existing and ((capture.provider == "frigate" and existing["provider"] == "yawamf")
+                                 or (existing["model"] or "").startswith("perch-consensus:")):
                     oid = existing["id"]
                     db.execute("UPDATE observations SET start=COALESCE(?,start),end=COALESCE(?,end), "
-                               "has_frame=MAX(has_frame,?),has_clip=MAX(has_clip,?) WHERE id=?",
-                               (capture.start,capture.end,capture.has_frame,capture.has_clip,oid))
+                               "has_frame=MAX(has_frame,?),has_clip=MAX(has_clip,?), "
+                               "detection_score=COALESCE(?,detection_score) WHERE id=?",
+                               (capture.start,capture.end,capture.has_frame,capture.has_clip,capture.detection_score,oid))
                     db.execute("INSERT OR IGNORE INTO revisions VALUES (?,?,?,?)",
                                (oid,digest,time.time(),payload))
                     return oid

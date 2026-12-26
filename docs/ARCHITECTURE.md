@@ -58,3 +58,18 @@ Core records: recording/coverage interval (camera, UTC timestamps, gaps, media l
 Camera accessible only through a private network/VPN or equivalent secure transport. Frigate administration stays private; its unauthenticated internal API (commonly port 5000, verify installed version) is never routed through public Caddy. Keep restreaming ports, MQTT and provider APIs internal. Only authenticated Perch HTTPS through Caddy for the recipient; enforce media authorization server-side, not just in React. No raw storage exposure or arbitrary proxy paths. Pin tested images, track upstream security advisories, test upgrades and access denial. Frigate's maturity does not prove security of our deployment.
 
 See [requirements](REQUIREMENTS.md), [operations](OPERATIONS.md) and [roadmap](ROADMAP.md).
+
+### Native species inference
+
+Frigate candidate ingestion is independent of YA-WAMF. The opt-in CPU classifier
+uses the same private recording/track boundary and journal as the API, with a
+leased SQLite job per observation and fingerprints of the model artifacts and
+classification policy. The worker does not consume RTSP, run another detector,
+or contact YA-WAMF. It uses measured boxes for bounded full-resolution snapshot
+crops and adaptive RoPE / Binocular NA agreement on a single frame; it does not
+average bad frames into good ones. Raw top-five scores and frame digests, requested
+timestamps, rejection reasons and outcomes are journal revisions. Shadow leaves
+all species untouched; active mode only fills unreviewed unknown species,
+transactionally respecting human review. Unknowns are never removed. The
+classifier is an optional pull-only image, not a replacement for Frigate,
+BirdNET-Go, the media API or the existing UI; see OPERATIONS.md for cutover.
