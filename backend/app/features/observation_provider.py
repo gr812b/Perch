@@ -289,7 +289,7 @@ class Sync:
                                 self.store.ingest(capture, {"frigate_event": raw,
                                                             "declared_replay_profile": self.settings.replay_profile})
                                 candidates += 1
-                                if (raw.get("data") or {}).get("path_data") and raw.get("end_time"):
+                                if raw.get("end_time") and raw.get("has_clip"):
                                     try:
                                         archive_track(self.store, self.settings, self.upstream, raw)
                                     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):

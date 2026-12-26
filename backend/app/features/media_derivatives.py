@@ -13,6 +13,8 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 
+from app.features.recording_window import vod_prefix
+
 
 class Filmstrip(BaseModel):
     previews: list[str]
@@ -41,28 +43,30 @@ class Derivatives:
                     "-allowed_extensions", "ALL", "-rw_timeout", "10000000"]
         return []
 
-    def probe(self, source):
+    def probe(self, source, max_duration=120):
         raw = self.run(["ffprobe", "-v", "error", *self.input_options(source),
                         "-select_streams", "v:0", "-show_entries",
-                        "stream=avg_frame_rate,r_frame_rate:format=duration",
+                        "stream=codec_name,avg_frame_rate,r_frame_rate:format=duration",
                         "-of", "json", source], 15)
         try:
             data = json.loads(raw)
             duration = float(data["format"]["duration"])
         except (KeyError, ValueError, TypeError) as exc:
             raise HTTPException(422, "Recording metadata unavailable") from exc
-        if not math.isfinite(duration) or not 0 < duration <= 120:
+        if not math.isfinite(duration) or duration <= 0 or (max_duration is not None and duration > max_duration):
             raise HTTPException(422, "Derivative requires a recording of at most two minutes")
         cadence = 0.0
+        codec = None
         try:
             stream = data["streams"][0]
+            codec = stream.get("codec_name")
             avg = float(Fraction(stream["avg_frame_rate"]))
             nominal = float(Fraction(stream["r_frame_rate"]))
             if 1 <= avg <= 120 and abs(avg - nominal) < .01:
                 cadence = 1 / avg
         except (KeyError, IndexError, ValueError, ZeroDivisionError, TypeError):
             pass
-        return duration, cadence
+        return duration, cadence, codec
 
     def read(self, path):
         with self.cache_lock:
@@ -87,6 +91,30 @@ class Derivatives:
                     total -= old.stat().st_size
                     old.unlink(missing_ok=True)
 
+    def remux(self, source, cap):
+        if not self.worker.acquire(blocking=False):
+            raise HTTPException(503, "Media preparation busy")
+        try:
+            with tempfile.TemporaryDirectory(dir=self.root) as temp:
+                output = Path(temp) / "clip.mp4"
+                expected, _, codec = self.probe(source, max_duration=None)
+                self.run(["ffmpeg", "-nostdin", "-v", "error", *self.input_options(source),
+                          "-i", source, "-map", "0:v:0", "-map", "0:a:0?", "-c", "copy",
+                          *(["-tag:v", "hvc1"] if codec == "hevc" else []),
+                          "-movflags", "+faststart", "-fs", str(cap + 1), str(output)], 120)
+                data = output.read_bytes()
+                # -fs may truncate the requested clip; don't preserve a partial result.
+                if len(data) > cap:
+                    raise HTTPException(413, "Clip exceeds the per-item storage limit")
+                if len(data) < 12 or data[4:8] != b"ftyp":
+                    raise HTTPException(502, "Recording copy unavailable")
+                actual, _, _ = self.probe(str(output), max_duration=None)
+                if abs(actual - expected) > .5:
+                    raise HTTPException(502, "Recording copy is incomplete")
+                return data
+        finally:
+            self.worker.release()
+
     def get(self, state, item, preserved, quality="filmstrip"):
         if item.end is None:
             raise HTTPException(409, "Wait for the observation to finish")
@@ -96,7 +124,7 @@ class Derivatives:
         if not preserved and not (item.has_clip and state.settings.frigate and item.event_id):
             raise HTTPException(404, "Recording unavailable")
         identity = json.dumps([item.site, item.id, item.event_id, item.start, item.end,
-                               info["digest"] if info else "vod", quality])
+                               info["digest"] if info else "vod-context-v1", quality])
         key = hashlib.sha256(identity.encode()).hexdigest()
         path = self.root / (key + (".json" if quality == "filmstrip" else ".mp4"))
         found = self.read(path)
@@ -118,8 +146,8 @@ class Derivatives:
                     source = str(local)
                 else:
                     # event_id is validated by the authenticated API before entry.
-                    source = state.settings.frigate + "/vod/event/" + item.event_id + "/index.m3u8"
-                duration, cadence = self.probe(source)
+                    source = state.settings.frigate + vod_prefix(item) + "index.m3u8"
+                duration, cadence, _ = self.probe(source)
                 command = ["ffmpeg", "-nostdin", "-v", "error", "-threads", "2",
                            *self.input_options(source), "-i", source, "-filter_threads", "1",
                            "-map", "0:v:0"]

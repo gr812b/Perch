@@ -51,6 +51,7 @@ class Observation(BaseModel):
     has_clip: bool
     preserved_frame: bool = False
     preserved_clip: bool = False
+    preserved_context: bool = False
     title: str | None = None
     photo_version: str | None = None
     photo_offset: float | None = None
@@ -302,6 +303,8 @@ class Store:
 
     def account_view(self, db, row, account):
         item = self.observation(row)
+        if item.preserved_clip:
+            item.preserved_context = db.execute("SELECT 1 FROM state WHERE key=?", (f"clip-context:{item.id}",)).fetchone() is not None
         if account == "owner":
             return item
         personal = db.execute(
@@ -635,7 +638,7 @@ class Store:
             row = db.execute("SELECT captured_at,digest,length(data) AS bytes FROM clips WHERE observation_id=?", (oid,)).fetchone()
             return dict(row) if row else None
 
-    def preserve_clip(self, oid, data, budget):
+    def preserve_clip(self, oid, data, budget, context_track=None):
         digest = hashlib.sha256(data).hexdigest()
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -645,6 +648,9 @@ class Store:
             if used + len(data) > budget:
                 raise ValueError("Clip preservation budget reached")
             db.execute("INSERT INTO clips VALUES (?,?,?,?)", (oid, time.time(), digest, data))
+            if context_track is not None:
+                db.execute("INSERT INTO state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                           (f"clip-context:{oid}", canonical(context_track)))
 
     def clip_chunks(self, oid, start, count):
         # StreamingResponse iterates synchronously in a thread pool; one private
