@@ -103,3 +103,95 @@ only on the trusted private route. Never expose the camera's CGI publicly.
 Controls report unavailable rather than guessing undocumented lens ranges.
 Test readback and small zoom/focus adjustments on the actual firmware before
 relying on them. Changes affect everyone and the recorded field of view.
+
+### Independent species classifier (optional, shadow first)
+
+Schema 7 adds durable classifier jobs to the existing journal; take a verified
+online SQLite backup **before upgrading the API** (see OBSERVATION_CORE.md).
+The API migrates the shared volume; the worker will only open schema 7. Do not
+downgrade to a schema-6 image against this database. Roll back classification
+by stopping the classifier and re-enabling YA-WAMF on the matching new API;
+existing independent predictions, human reviews and evidence remain intact.
+
+The optional `classifier` Compose profile runs an isolated, non-root CPU worker
+with at most two inference threads/CPU cores, 3 GiB memory, lower CPU shares and
+no published ports. It reads only completed Frigate bird events and bounded
+recording snapshots via the private recorder network. No direct camera stream,
+new detector, cloud inference, new continuous recorder or runtime model
+downloads. The API continues importing Frigate candidates regardless of
+whether YA-WAMF or the classifier is running.
+
+Prepare models from the already-downloaded benchmark assets (YA-WAMF v2.26.4
+registry release; no weight redistribution). Use a host directory traversable by
+container UID 10001; artifact files must be readable by it, but the parent host
+directory can remain private. These exact filenames are required:
+
+- `rope_vit_b14_inat21.onnx` and `rope_vit_b14_inat21_labels.txt`
+- `medium_birds_na_binocular_candidate.onnx` and `medium_birds_na_binocular_candidate_labels.txt`
+- `model.onnx.data` (the verified external weights for the Binocular ONNX graph,
+  not a different model's data)
+- `mobilenet-labels.txt` (the benchmark's scientific/common-name mapping,
+  extracted from the bundled MobileNet label catalogue, not past detections)
+
+All five model/ordered-label artifacts are verified against the pinned v2.26.4
+registry SHA-256 values at startup. The crosswalk hash, thresholds, max frame
+count and policy version form the run identifier. The worker uses the actual
+ordered labels, with no use of historical predictions or human reviews in
+inference. A model upgrade requires an explicit contract change and a new run.
+
+Set in production .env (keep credentials and other settings unchanged):
+
+```dotenv
+PERCH_YAWAMF_ENABLED=true
+PERCH_CLASSIFIER_MODE=shadow
+PERCH_CLASSIFIER_FROM=2026-12-26T00:00:00Z
+PERCH_CLASSIFIER_MODEL_DIR=/absolute/path/to/models
+PERCH_CLASSIFIER_THREADS=2
+PERCH_CLASSIFIER_MAX_FRAMES=5
+```
+
+Choose an actual cutoff with footage still retained, not necessarily the example.
+Pull the matching API/web/classifier SHA images. Deploy the API/web first and
+then start the optional worker:
+
+```sh
+docker compose --profile classifier pull api web classifier
+docker compose up -d api web
+docker compose --profile classifier up -d classifier
+docker compose --profile classifier logs --tail 80 classifier
+docker compose --profile classifier exec -T classifier python -m app.features.classifier_worker status
+docker stats --no-stream
+```
+
+Shadow runs record ranked model evidence and outcomes without changing the
+displayed species. Compare the new results on independent, visually reviewed
+observations including unknown, difficult, corrupted and non-bird examples;
+do not infer accuracy from model agreement. Check Frigate capture and processing
+FPS, reconnects, recording coverage, backlog and worker memory/CPU. The policy
+tries the measured best snapshot box first, or the largest measured box, then
+other time-separated measured frames. Corrupt green frames are rejected; IR
+grayscale is allowed. RoPE must exceed 0.45 and map to a bird label, then
+Binocular NA must independently agree on the same crop at 0.65 or greater.
+The first such agreement is accepted; the displayed score is the minimum of
+the two raw scores, not a calibrated accuracy probability. Uncertain cases
+remain observations without a new species. Timestamped recording snapshots
+may differ from the requested exact source frame; verify alignment in the field.
+
+After field validation only, set `PERCH_YAWAMF_ENABLED=false` and
+`PERCH_CLASSIFIER_MODE=active` in .env and recreate API and classifier:
+
+```sh
+docker compose --profile classifier stop classifier
+docker compose --profile classifier up -d --force-recreate api classifier
+docker compose --profile classifier logs --tail 80 classifier
+```
+
+Active mode fills only unknown, unreviewed, visible observations within the
+configured cutoff. Completed shadow suggestions under the same run may be
+published; known predictions and all human reviews remain unchanged. Provider
+identity is retained (the observation model field identifies the new run).
+Once new birds are verified through detection, classification, clips and journal,
+stop YA-WAMF separately; keep its data and Compose configuration for rollback.
+To revert, stop the classifier, set `PERCH_YAWAMF_ENABLED=true` and
+`PERCH_CLASSIFIER_MODE=shadow`, start YA-WAMF if stopped and recreate the API.
+Don't delete any volumes. Resume shadow only if desired.

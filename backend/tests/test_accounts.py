@@ -56,6 +56,7 @@ def test_existing_owner_and_new_accounts_are_isolated(tmp_path, monkeypatch):
             CREATE INDEX gallery_observation ON gallery_photos(observation_id);
             DROP INDEX obs_event;
             DROP TABLE review_frames;
+            DROP TABLE classification_jobs;
             ALTER TABLE observations DROP COLUMN review_status;
             PRAGMA user_version=4;
         """)

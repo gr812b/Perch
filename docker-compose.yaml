@@ -26,6 +26,7 @@ services:
       PERCH_ADMIN_PASSWORD_HASH: ${PERCH_ADMIN_PASSWORD_HASH:-}
       PERCH_GUEST_PASSWORD_HASH: ${PERCH_GUEST_PASSWORD_HASH:-}
       PERCH_COOKIE_SECURE: ${PERCH_COOKIE_SECURE:-true}
+      PERCH_YAWAMF_ENABLED: ${PERCH_YAWAMF_ENABLED:-true}
       PERCH_YAWAMF_URL: ${PERCH_YAWAMF_URL:-}
       PERCH_YAWAMF_API_KEY: ${PERCH_YAWAMF_API_KEY:-}
       PERCH_FRIGATE_URL: ${PERCH_FRIGATE_URL:-}
@@ -67,6 +68,43 @@ services:
         aliases:
           - ${APP_SLUG:?Set a unique APP_SLUG}-web
 
+  classifier:
+    profiles: [classifier]
+    image: ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER}/${GHCR_REPO:?Set GHCR_REPO}-classifier:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt:
+      - no-new-privileges:true
+    cpus: 2.0
+    cpu_shares: 256
+    mem_limit: 3g
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PERCH_STATE_PATH: /state/perch.sqlite3
+      PERCH_SITE: ${PERCH_SITE:-lab}
+      PERCH_CAMERA: ${PERCH_CAMERA:-backyard}
+      PERCH_IMPORT_FROM: ${PERCH_IMPORT_FROM:-}
+      PERCH_FRIGATE_URL: ${PERCH_FRIGATE_URL:-}
+      PERCH_YAWAMF_ENABLED: ${PERCH_YAWAMF_ENABLED:-true}
+      PERCH_CLASSIFIER_MODE: ${PERCH_CLASSIFIER_MODE:-shadow}
+      PERCH_CLASSIFIER_FROM: ${PERCH_CLASSIFIER_FROM:-}
+      PERCH_CLASSIFIER_THREADS: ${PERCH_CLASSIFIER_THREADS:-2}
+      PERCH_CLASSIFIER_MAX_FRAMES: ${PERCH_CLASSIFIER_MAX_FRAMES:-5}
+      PERCH_CLASSIFIER_MODEL_DIR: /models
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+    volumes:
+      - perch_state:/state
+      - type: bind
+        source: ${PERCH_CLASSIFIER_MODEL_DIR:-../../data/perch-classifier/models}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [recorder]
 
 volumes:
   perch_state:

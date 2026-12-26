@@ -52,7 +52,9 @@ class Settings:
         self.admin_password_hash = os.getenv("PERCH_ADMIN_PASSWORD_HASH", "")
         self.guest_password_hash = os.getenv("PERCH_GUEST_PASSWORD_HASH", "")
         self.secure_cookie = os.getenv("PERCH_COOKIE_SECURE", "true").lower() == "true"
-        self.enabled = bool(self.yawamf and self.frigate and self.key)
+        self.yawamf_enabled = (os.getenv("PERCH_YAWAMF_ENABLED", "true").lower() != "false"
+                               and bool(self.yawamf and self.frigate and self.key))
+        self.enabled = bool(self.frigate)
 
 
 class Upstream:
@@ -286,9 +288,17 @@ class Sync:
                                 raise RuntimeError("Sync interrupted")
                             capture = frigate_capture(self.settings, raw)
                             if capture is not None:
-                                self.store.ingest(capture, {"frigate_event": raw,
+                                oid = self.store.ingest(capture, {"frigate_event": raw,
                                                             "declared_replay_profile": self.settings.replay_profile})
                                 candidates += 1
+                                if (not self.settings.yawamf_enabled and self.settings.preserve_frames
+                                        and capture.has_frame and not self.store.frame(oid)):
+                                    try:
+                                        mime, data = self.upstream.frame(capture.camera, capture.observed_at)
+                                        self.store.preserve(oid, capture.observed_at, mime, data, self.settings.frame_budget)
+                                        frames += 1
+                                    except (httpx.HTTPError, ValueError):
+                                        frame_errors += 1
                                 if raw.get("end_time") and raw.get("has_clip"):
                                     try:
                                         archive_track(self.store, self.settings, self.upstream, raw)
@@ -302,7 +312,9 @@ class Sync:
                         # recorder listing is temporarily unavailable.
                         direct_error = type(exc).__name__
                         logging.getLogger(__name__).warning("Frigate candidate sync failed: %s", direct_error)
-                for raw in self.upstream.events(start, end):
+                if direct_error and not self.settings.yawamf_enabled:
+                    raise RuntimeError("Frigate candidate sync failed")
+                for raw in (self.upstream.events(start, end) if self.settings.yawamf_enabled else ()):
                     if self.stop.is_set():
                         raise RuntimeError("Sync interrupted")
                     # Acoustic observations are not visual detections.

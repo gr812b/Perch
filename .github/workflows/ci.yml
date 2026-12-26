@@ -56,18 +56,23 @@ jobs:
         if: inputs.scope == 'full'
         run: |
           docker compose --env-file .env.example -f docker-compose.yaml config --quiet
+          docker compose --env-file .env.example -f docker-compose.yaml --profile classifier config --quiet
           docker compose --env-file .env.example -f compose.research.yaml config --quiet
           docker compose -f compose.dev.yaml config --quiet
       - name: Prohibit source builds in production
         if: inputs.scope == 'full'
         run: |
           docker compose --env-file .env.example -f docker-compose.yaml config --format json > /tmp/prod.json
+          docker compose --env-file .env.example -f docker-compose.yaml --profile classifier config --format json > /tmp/classifier.json
           docker compose --env-file .env.example -f compose.research.yaml config --format json > /tmp/research.json
           python - <<'PYTEST'
           import json
           services = json.load(open('/tmp/prod.json'))['services']
           assert all('build' not in item for item in services.values())
           assert set(services) == {'api', 'web'}
+          optional = json.load(open('/tmp/classifier.json'))['services']
+          assert set(optional) == {'api', 'web', 'classifier'}
+          assert not optional['classifier'].get('ports') and 'build' not in optional['classifier']
           research = json.load(open('/tmp/research.json'))['services']
           assert set(research) == {'analysis', 'simulator'}
           assert all('build' not in item and not item.get('ports') for item in research.values())
