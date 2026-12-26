@@ -21,7 +21,8 @@ from starlette.background import BackgroundTask
 from app.features.media_derivatives import Filmstrip
 from app.features.observation_provider import coverage
 from app.features.observation_store import Observation
-from app.features.tracking import VideoTrack, archive_track
+from app.features.recording_window import clip_path, context_window, vod_prefix
+from app.features.tracking import VideoTrack, archive_track, map_track
 
 router = APIRouter(prefix="/api", tags=["observatory"])
 
@@ -190,9 +191,9 @@ class Statistics(BaseModel):
 
 
 class ChosenPhoto(BaseModel):
-    source: str | None = Field(default=None, pattern="^(clip|vod)$")
+    source: str | None = Field(default=None, pattern="^(clip|vod|context)$")
     clip_offset: float = Field(ge=0, le=86400, allow_inf_nan=False)
-    jpeg: str = Field(min_length=4, max_length=850000)
+    jpeg: str = Field(min_length=4, max_length=5600000)
     thumbnail: str = Field(min_length=4, max_length=100000)
 
 
@@ -216,7 +217,7 @@ class GalleryPage(BaseModel):
 
 
 class GallerySave(BaseModel):
-    source: str = Field(pattern="^(clip|vod|chosen|original|snapshot)$")
+    source: str = Field(pattern="^(clip|vod|context|chosen|original|snapshot)$")
     clip_offset: float | None = Field(default=None, ge=0, le=86400, allow_inf_nan=False)
     jpeg: str | None = Field(default=None, max_length=5600000)
     thumbnail: str = Field(min_length=4, max_length=100000)
@@ -476,7 +477,7 @@ def choose_photo(oid: int, body: ChosenPhoto, request: Request) -> Observation:
     try:
         data = base64.b64decode(body.jpeg, validate=True)
         thumbnail = base64.b64decode(body.thumbnail, validate=True)
-        for value, cap in ((data, 600000), (thumbnail, 70000)):
+        for value, cap in ((data, 4 * 1024**2), (thumbnail, 70000)):
             if len(value) > cap or not value.startswith(b"\xff\xd8\xff") or not value.endswith(b"\xff\xd9"):
                 raise ValueError("Invalid JPEG")
     except (ValueError, binascii.Error) as exc:
@@ -536,26 +537,52 @@ def event_clip_path(item):
     return event_media_path(item, "clip.mp4")
 
 
-@router.get("/journal/{oid}/video-track", dependencies=[Depends(auth)])
-def video_track(oid: int, request: Request) -> VideoTrack:
-    item = get_observation(request, oid)
-    state = request.app.state
+def recorded_track(state, item, preserved=False):
     if item.camera != state.settings.camera or not item.event_id or not item.end:
         return VideoTrack(reason="No finalized recording tracking data.")
-    cached = state.store.get_state(f"{state.settings.site}:{item.camera}:video-track:{item.event_id}")
-    if cached:
-        track = VideoTrack.model_validate(cached)
-        if item.start is not None and abs((item.end-item.start)-(track.duration or 0)) <= .05:
+    if preserved:
+        saved = state.store.get_state(f"clip-context:{item.id}")
+        if saved is not None:
+            return VideoTrack.model_validate(saved)
+    # Raw event evidence has its own origin, independent of either playback range.
+    key = f"{state.settings.site}:{item.camera}:video-track"
+    cached = state.store.get_state(f"{key}-v2:{item.event_id}")
+    legacy = state.store.get_state(f"{key}:{item.event_id}")
+    track = VideoTrack.model_validate(cached) if cached else None
+    if track is None:
+        event = state.upstream.event(item.event_id) if state.settings.frigate else None
+        if event and event.get("camera") == item.camera and event.get("id") == item.event_id:
+            track = archive_track(state.store, state.settings, state.upstream, event, force=True)
+        elif legacy and item.start is not None:
+            old = VideoTrack.model_validate(legacy)
+            if abs((item.end - item.start) - (old.duration or 0)) <= .05:
+                track = old.model_copy(update={"origin": item.start})
+        if track is None:
+            return VideoTrack(reason="Original recorder tracking is no longer available.")
+    if not track.samples:
+        return track
+    if preserved:
+        # Older saved MP4s predate the new context window. Do not silently shift them.
+        if item.start is not None and track.origin is not None and abs(item.start - track.origin) <= .05:
             return track
-    if not state.settings.frigate:
-        return VideoTrack(reason="Recorder tracking unavailable.")
+        return VideoTrack(reason="The saved clip has an older timeline.")
+    window = context_window(item)
+    if not window:
+        return track
+    if window[1] - window[0] > 86400:
+        return VideoTrack(reason="Recording is too long to align tracking.")
+    prefix = vod_prefix(item)
+    response = state.upstream.client.get(state.settings.frigate + "/api" + prefix.rstrip("/"), timeout=5)
+    response.raise_for_status()
+    return map_track(track, state.upstream.recording_intervals(*window), response.json(), item.camera)
+
+
+@router.get("/journal/{oid}/video-track", dependencies=[Depends(auth)])
+def video_track(oid: int, request: Request, preserved: bool | None = None) -> VideoTrack:
+    item = get_observation(request, oid)
+    state = request.app.state
     try:
-        event = state.upstream.event(item.event_id)
-        if not event or event.get("camera") != item.camera or event.get("id") != item.event_id:
-            return VideoTrack(reason="Original recorder event is no longer available.")
-        if item.start is None or abs(event["start_time"]-item.start) > .05 or abs(event["end_time"]-item.end) > .05:
-            return VideoTrack(reason="Recording and tracking timestamps do not match.")
-        return archive_track(state.store, state.settings, state.upstream, event, force=True)
+        return recorded_track(state, item, item.preserved_clip if preserved is None else preserved)
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise HTTPException(502, "Recorder tracking unavailable") from exc
 
@@ -608,7 +635,7 @@ def gallery_save(oid: int, body: GallerySave, request: Request) -> GalleryPhoto:
     state = request.app.state
     thumbnail = jpeg_bytes(body.thumbnail, 70000)
     offset = None
-    if body.source in ("clip", "vod"):
+    if body.source in ("clip", "vod", "context"):
         if body.clip_offset is None or not (item.has_clip or item.preserved_clip):
             raise HTTPException(409, "No linked clip frame")
         offset = body.clip_offset
@@ -741,7 +768,7 @@ def journal_vod(oid: int, filename: str, request: Request):
         raise HTTPException(404, "Recording unavailable")
     # Validate the linked identifier, and use only this observation's fixed VOD origin.
     event_media_path(item, "clip.mp4")
-    prefix = "/vod/event/" + quote(item.event_id, safe="") + "/"
+    prefix = vod_prefix(item)
     path = prefix + filename
     if not filename.endswith(".m3u8"):
         return relay(request, path, {"video/mp4", "video/iso.segment", "video/mp2t",
@@ -791,7 +818,10 @@ def clip(oid: int, request: Request):
             headers["Content-Range"] = f"bytes {start}-{end-1}/{size}"
         return StreamingResponse(store.clip_chunks(oid, start, end-start), status_code=code,
                                  media_type="video/mp4", headers=headers)
-    return relay(request, event_clip_path(item), {"video/mp4", "application/octet-stream"}, True)
+    event_clip_path(item)  # validate the linked event identifier
+    if item.camera != request.app.state.settings.camera:
+        raise HTTPException(404, "Camera unavailable")
+    return relay(request, clip_path(item), {"video/mp4", "application/octet-stream"}, True)
 
 
 def derivative_source(request, oid, preserved):
@@ -830,19 +860,32 @@ def preserve_clip(oid: int, request: Request) -> Observation:
     if item.end is None:
         raise HTTPException(409, "Wait for the tracked event to finish before keeping its clip")
     cap = min(64 * 1024**2, state.settings.clip_budget)
+    event_clip_path(item)
+    if item.camera != state.settings.camera:
+        raise HTTPException(404, "Camera unavailable")
     try:
-        with closing(state.upstream.media(event_clip_path(item))) as source:
-            source.raise_for_status()
-            if source.headers.get("content-type", "").split(";")[0] not in ("video/mp4", "application/octet-stream"):
-                raise ValueError("Unexpected clip format")
-            data = bytearray()
-            for chunk in source.iter_bytes():
-                data.extend(chunk)
-                if len(data) > cap:
-                    raise HTTPException(413, "Clip exceeds the per-item storage limit")
-            if len(data) < 12 or data[4:8] != b"ftyp":
-                raise ValueError("Source was not an MP4 clip")
-        state.store.preserve_clip(oid, bytes(data), state.settings.clip_budget)
+        if context_window(item):
+            # Remux the same HLS source the viewer uses, avoiding the different
+            # keyframe/inpoint rounding of Frigate's MP4 download endpoint.
+            data = state.derivatives.remux(state.settings.frigate + vod_prefix(item) + "index.m3u8", cap)
+            try:
+                track = recorded_track(state, item)
+            except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+                track = VideoTrack(reason="Tracking unavailable when the clip was saved.")
+            state.store.preserve_clip(oid, data, state.settings.clip_budget, context_track=track.model_dump(mode="json"))
+        else:
+            with closing(state.upstream.media(event_clip_path(item))) as source:
+                source.raise_for_status()
+                if source.headers.get("content-type", "").split(";")[0] not in ("video/mp4", "application/octet-stream"):
+                    raise ValueError("Unexpected clip format")
+                data = bytearray()
+                for chunk in source.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > cap:
+                        raise HTTPException(413, "Clip exceeds the per-item storage limit")
+                if len(data) < 12 or data[4:8] != b"ftyp":
+                    raise ValueError("Source was not an MP4 clip")
+            state.store.preserve_clip(oid, bytes(data), state.settings.clip_budget)
     except httpx.HTTPStatusError as exc:
         raise HTTPException(404 if exc.response.status_code == 404 else 502, "Recorder clip unavailable") from exc
     except httpx.HTTPError as exc:

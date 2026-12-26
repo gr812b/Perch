@@ -21,7 +21,7 @@ def test_filmstrip_and_rendition_use_private_cached_derivatives(tmp_path, monkey
     ], check=True)
     original = clip.read_bytes()
     event = "1000.0-test"
-    vod = tmp_path / "vod" / "event" / event
+    vod = tmp_path / "vod" / "backyard" / "start" / "995.000000" / "end" / "1005.000000"
     vod.mkdir(parents=True)
     subprocess.run([
         "ffmpeg", "-v", "error", "-y", "-i", str(clip), "-c", "copy",
@@ -78,6 +78,23 @@ def test_filmstrip_and_rendition_use_private_cached_derivatives(tmp_path, monkey
             assert part.status_code == 206 and part.content == variant.content[:100]
             assert client.get(base + "/clip").content == original
             assert client.get(base + "/rendition?quality=arbitrary").status_code == 422
+            # A new kept clip comes from the very same context HLS source, while
+            # the original kept clip above retains its bytes and timeline.
+            oid2 = app.state.store.ingest(Capture(site="lab", provider="test", source_id="2",
+                camera="backyard", event_id=event, observed_at=1000, start=1000, end=1002,
+                has_clip=True), {})
+            app.state.store.set_state(f"lab:backyard:video-track-v2:{event}",
+                {"duration": 2, "origin": 1000, "samples": [], "reason": "No saved bird position data."})
+            base2 = f"/api/journal/{oid2}"
+            kept = client.post(base2 + "/preserve-clip", headers={"X-Perch-Request": "1"})
+            assert kept.status_code == 200, kept.text
+            assert kept.json()["preserved_context"] is True
+            copied = tmp_path / "kept.mp4"
+            copied.write_bytes(client.get(base2 + "/clip").content)
+            assert float(json.loads(subprocess.check_output(["ffprobe", "-v", "error",
+                "-show_entries", "format=duration", "-of", "json", str(copied)]))["format"]["duration"]) == 2
+            assert client.get(base2 + "/video-track").json()["reason"] == "No saved bird position data."
+
     finally:
         server.shutdown()
         thread.join()

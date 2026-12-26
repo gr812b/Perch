@@ -13,7 +13,7 @@ const get=vi.mocked(api.GET);
 const patch=vi.mocked(api.PATCH);
 const bird:Observation={review_status:"unreviewed",id:7,site:'lab',provider:'test',source_id:'7',camera:'backyard',event_id:'123-abc',
   observed_at:1234,start:1230,end:1240,provider_species:'Jay',species:'Jay',species_score:.8,detection_score:.9,model:'test',
-  favorite:false,corrected:false,note:'',has_frame:true,has_clip:false,preserved_frame:false,preserved_clip:false,title:'Morning jay',photo_version:'photo-digest'};
+  favorite:false,corrected:false,note:'',has_frame:true,has_clip:false,preserved_frame:false,preserved_clip:false,preserved_context:false,title:'Morning jay',photo_version:'photo-digest'};
 afterEach(()=>{cleanup();get.mockReset();patch.mockReset();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 test('chronological rows use the chosen thumbnail and open the selected observation',async()=>{
@@ -109,6 +109,35 @@ test('gallery opens an independent saved photograph and links to its observation
   const open=vi.fn();
   render(<MantineProvider><GalleryPage onOpen={open} onUnauthorized={vi.fn()}/></MantineProvider>);
   fireEvent.click(await screen.findByRole('button',{name:'Open Morning jay 21'}));
+  const full=within(await screen.findByRole('dialog')).getByRole('img',{name:'Morning jay'});
+  expect(full.getAttribute('src')).toBe('/api/gallery/21/image');
+  Object.defineProperty(full,'naturalWidth',{value:3840});
+  Object.defineProperty(full,'naturalHeight',{value:2160});
+  fireEvent.load(full);
+  fireEvent.click(screen.getByRole('button',{name:'Zoom in'}));
+  expect(full.style.transform).toContain('scale(1.5)');
+  fireEvent.click(screen.getByRole('button',{name:'Fit photograph'}));
+  expect(full.style.transform).toContain('scale(1)');
+  const stage=screen.getByLabelText('Photo zoom and pan');
+  Object.defineProperties(stage,{clientWidth:{value:800},clientHeight:{value:450}});
+  vi.spyOn(stage,'getBoundingClientRect').mockReturnValue(new DOMRect(0,0,800,450));
+  fireEvent.wheel(stage,{deltaY:-300,clientX:400,clientY:225});
+  expect(full.style.transform).not.toContain('scale(1)');
+  function pointer(type:string,id:number,x:number,y:number){
+    const event=new Event(type,{bubbles:true,cancelable:true});
+    Object.defineProperties(event,{pointerId:{value:id},pointerType:{value:'touch'},button:{value:0},clientX:{value:x},clientY:{value:y}});
+    fireEvent(stage,event);
+  }
+  const zoomed=full.style.transform;
+  pointer('pointerdown',1,400,225);pointer('pointermove',1,450,245);pointer('pointerup',1,450,245);
+  expect(full.style.transform).not.toBe(zoomed);
+  fireEvent.click(screen.getByRole('button',{name:'Fit photograph'}));
+  pointer('pointerdown',1,360,225);pointer('pointerdown',2,440,225);
+  pointer('pointermove',2,520,225);
+  expect(full.style.transform).toContain('scale(2)');
+  pointer('pointerup',1,360,225);pointer('pointerup',2,520,225);
+  fireEvent.click(screen.getByRole('button',{name:'Fit photograph'}));
+  expect(full.style.transform).toContain('scale(1)');
   expect(await screen.findByRole('button',{name:'Download'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'Share'})).toBeTruthy();
   expect(screen.getByRole('button',{name:'Fullscreen'})).toBeTruthy();

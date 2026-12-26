@@ -12,7 +12,7 @@ import { MediaToolbar, expandMedia, exportPhoto, mediaFilename, readMedia } from
 import { durationLabel, observationDate, observationTitle, type Observation } from './ObservationMedia';
 
 type Edit = components['schemas']['Edit'];
-type Candidate = {offset:number; jpeg:string; thumbnail:string; full:string};
+type Candidate = {offset:number; thumbnail:string; full:string};
 type GalleryPhoto=components['schemas']['GalleryPhoto'];
 const mutation={'X-Perch-Request':'1'};
 const LOCAL_BIRDS=['American Crow','American Goldfinch','American Robin','American Tree Sparrow','Black-capped Chickadee','Blue Jay','Brown Creeper','Canada Goose','Cedar Waxwing','Common Grackle','Dark-eyed Junco','Downy Woodpecker','European Starling','Evening Grosbeak','Hairy Woodpecker','House Finch','House Sparrow','Mourning Dove','Northern Cardinal','Northern Flicker','Pileated Woodpecker','Pine Siskin','Purple Finch','Red-breasted Nuthatch','Red-winged Blackbird','Rock Pigeon','Sharp-shinned Hawk','Song Sparrow','White-breasted Nuthatch','White-throated Sparrow','Yellow-bellied Sapsucker'];
@@ -25,14 +25,14 @@ function jpeg(video: HTMLVideoElement,maxWidth:number,maxLength:number) {
   const ctx=canvas.getContext('2d');
   if(!ctx)throw new Error('Canvas unavailable');
   ctx.drawImage(video,0,0,canvas.width,canvas.height);
-  for(const quality of [.86,.72,.55,.4]){
+  for(const quality of [.95,.86,.72,.55,.4]){
     const encoded=canvas.toDataURL('image/jpeg',quality).split(',')[1];
     if(encoded&&encoded.length<=maxLength)return encoded;
   }
   throw new Error('Image too large');
 }
 function capture(video:HTMLVideoElement):Candidate {
-  return {offset:video.currentTime,jpeg:jpeg(video,1600,800000),thumbnail:jpeg(video,320,90000),full:jpeg(video,8192,5500000)};
+  return {offset:video.currentTime,thumbnail:jpeg(video,320,90000),full:jpeg(video,8192,5500000)};
 }
 function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,onGalleryChanged,readOnly,canChooseCover}:{
   readOnly:boolean;canChooseCover:boolean;
@@ -78,7 +78,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const canShowStill=hasStill;
   const stillSource=item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const stillKey=stillSource==='chosen'?'chosen:'+item.photo_version:stillSource;
-  const frameSource=playbackPreserved?'clip':'vod';
+  const frameSource=useRef(playbackPreserved?(item.preserved_context?'context':'clip'):(item.start!=null&&item.end!=null&&item.end>item.start?'context':'vod')).current;
   const sourceKey=useClip?frameSource+':'+Math.round(playhead*1000):stillKey;
   const savedFrames=gallery.filter(p=>p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null).map(p=>({id:p.id,offset:p.clip_offset!}));
   const saved=gallery.find(p=>p.source_key===sourceKey||(useClip&&p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null&&Math.abs(p.clip_offset-playhead)<(cadence||1/30)*.4));
@@ -191,7 +191,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     try{
       const path={oid:item.id};
       const result=kind==='edit'?await api.PATCH('/api/journal/{oid}',{params:{path},headers:mutation,body:{reset_species:false,...changes}})
-        :kind==='photo'&&frame?await api.POST('/api/journal/{oid}/photo',{params:{path},headers:mutation,body:{clip_offset:frame.offset,source:frameSource,jpeg:frame.jpeg,thumbnail:frame.thumbnail}})
+        :kind==='photo'&&frame?await api.POST('/api/journal/{oid}/photo',{params:{path},headers:mutation,body:{clip_offset:frame.offset,source:frameSource,jpeg:frame.full,thumbnail:frame.thumbnail}})
         :kind==='frame'?await api.POST('/api/journal/{oid}/preserve-frame',{params:{path},headers:mutation})
         :await api.POST('/api/journal/{oid}/preserve-clip',{params:{path},headers:mutation});
       if(result.response.status===401){onUnauthorized();return false;}
@@ -251,7 +251,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
         onWaiting={()=>setBuffering(true)}
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
         onError={e=>failRecording(mediaFailure(e.currentTarget.error))}/>}
-      {useClip&&box&&<VideoDetectionOverlay oid={item.id} video={video} stage={stage} position={playhead} duration={duration} ready={ready&&!buffering} onUnauthorized={onUnauthorized}/>}
+      {useClip&&box&&<VideoDetectionOverlay oid={item.id} preserved={playbackPreserved} video={video} stage={stage} position={playhead} duration={duration} ready={ready&&!buffering} onUnauthorized={onUnauthorized}/>}
       {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':quality==='original'?'Loading recording…':'Preparing '+quality.toUpperCase()+' recording…'}</Text></div>}
       {useClip&&<PlayerControls video={video} quality={quality} qualities={[{value:'original',label:originalHeight?'Original ('+originalHeight+'p)':'Original'},...(item.end!=null&&originalHeight>720?[{value:'hd',label:'HD (720p)'}]:[]),...(item.end!=null&&originalHeight>480?[{value:'sd',label:'SD (480p)'}]:[])]}
         onQuality={changeQuality} onFullscreen={()=>void fullscreen()} position={playhead} duration={duration} ready={ready&&!buffering}

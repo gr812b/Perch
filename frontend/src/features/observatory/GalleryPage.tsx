@@ -3,6 +3,7 @@ import { ActionIcon, Alert, Button, Checkbox, Group, Loader, Modal, Select, Stac
 import { IconDownload, IconHeart, IconShare2, IconX, IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { api } from '../../api/client';
 import type { components } from '../../api/generated/schema';
+import { GalleryZoom } from './GalleryZoom';
 import { MediaToolbar, downloadBlob, expandMedia, exportPhoto, readMedia } from './MediaToolbar';
 
 type Photo=components['schemas']['GalleryPhoto'];
@@ -21,11 +22,6 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true,revision=0}:{
   const [view,setView]=useState<Photo>();
   const [busy,setBusy]=useState(false);
   const [expanded,setExpanded]=useState(false);
-  const [loadedId,setLoadedId]=useState<number>();
-  const [failedId,setFailedId]=useState<number>();
-  const fullLoaded=!!view&&loadedId===view.id;
-  const fullError=!!view&&failedId===view.id;
-  const touchStart=useRef<number|null>(null);
   const photoRef=useRef<HTMLDivElement>(null);
   const token=useRef(0);
   async function load(before?:number){
@@ -94,7 +90,7 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true,revision=0}:{
   const next=viewIndex>=0&&(viewIndex<ordered.length-1||cursor!=null);
   useEffect(()=>{setError('');},[view?.id]);
   function closeView(){
-    setView(undefined);setExpanded(false);setLoadedId(undefined);setFailedId(undefined);
+    setView(undefined);setExpanded(false);
   }
   async function navigate(direction:number){
     if(busy||viewIndex<0)return;
@@ -143,17 +139,9 @@ export function GalleryPage({onOpen,onUnauthorized,allowShare=true,revision=0}:{
           <ActionIcon variant="subtle" color="gray" size="xl" aria-label="Close photograph" onClick={closeView}><IconX size={24}/></ActionIcon>
         </header>
         {error&&<Alert color="red" mx="md">{error}</Alert>}
-        <div ref={photoRef} className={'gallery-lightbox-stage'+(expanded?' media-expanded':'')}
-          onTouchStart={e=>{touchStart.current=e.touches[0]?.clientX??null;}}
-          onTouchEnd={e=>{const start=touchStart.current;touchStart.current=null;const end=e.changedTouches[0]?.clientX;if(start!=null&&end!=null&&Math.abs(end-start)>60)void navigate(end<start?1:-1);}}>
+        <div ref={photoRef} className={'gallery-lightbox-stage'+(expanded?' media-expanded':'')}>
           <button type="button" className="gallery-lightbox-arrow previous" aria-label="Previous photograph" disabled={!previous||busy} onClick={()=>void navigate(-1)}><IconChevronLeft size={28}/></button>
-          <div className="gallery-lightbox-media">
-            <img key={view.id+':preview'} src={image(view,true)} alt="" aria-hidden="true" className={'gallery-lightbox-preview'+(fullLoaded?' is-hidden':'')}/>
-            <img key={view.id} src={image(view)} alt={title(view)} className={'gallery-lightbox-image'+(fullLoaded?' is-loaded':'')}
-              onLoad={()=>setLoadedId(view.id)} onError={()=>setFailedId(view.id)}/>
-            {!fullLoaded&&!fullError&&<Loader className="gallery-lightbox-loader" size="sm"/>}
-            {fullError&&<Text className="gallery-lightbox-loader" size="xs" c="dimmed">Full-size photo unavailable</Text>}
-          </div>
+          <GalleryZoom key={view.id} src={image(view)} thumbnail={image(view,true)} alt={title(view)} onNavigate={direction=>void navigate(direction)}/>
           <button type="button" className="gallery-lightbox-arrow next" aria-label="Next photograph" disabled={!next||busy||loading} onClick={()=>void navigate(1)}><IconChevronRight size={28}/></button>
           {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX/></ActionIcon>}
         </div>
