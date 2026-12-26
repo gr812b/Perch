@@ -126,7 +126,7 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:()=>{}} as never);
   vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockReturnValue('data:image/jpeg;base64,abc');
   const photo={id:21,observation_id:7,digest:'abc',source_key:'clip:12500',clip_offset:12.5,saved_at:1234,media_type:'image/jpeg',bytes:100,observed_at:1234,title:'Morning jay',species:'Jay'};
-  get.mockImplementation(async path=>({data:path==='/api/journal/{oid}/filmstrip'?{previews:Array(8).fill('data:image/jpeg;base64,abc'),cadence:.1,duration:60}:{items:[],next_before:null},response:new Response()} as never));
+  get.mockImplementation(async path=>({data:path==='/api/journal/{oid}/filmstrip'?{previews:Array(8).fill('data:image/jpeg;base64,abc'),cadence:.1,duration:60}:path==='/api/journal/{oid}/video-track'?{duration:60,samples:[{offset:12.5,box:[.1,.2,.3,.4],estimated:false}]}:{items:[],next_before:null},response:new Response()} as never));
   const post=vi.mocked(api.POST);
   post.mockResolvedValue({data:photo,response:new Response()} as never);
   render(<MantineProvider><ObservationDialog item={{...bird,has_clip:true,preserved_clip:true}} onClose={vi.fn()} onChanged={vi.fn()} onUnauthorized={vi.fn()}/></MantineProvider>);
@@ -173,6 +173,18 @@ test('recording controls remain mounted while seeking; save a frame and edit cov
   expect(playButton.disabled).toBe(false);
   expect(save.disabled).toBe(false);
   expect(screen.getByRole('button',{name:'Save frame'})).toBe(save);
+  const pause=vi.mocked(HTMLMediaElement.prototype.pause);
+  const calls=pause.mock.calls.length;
+  const timeline=screen.getByRole('slider',{name:'Recording timeline'});
+  fireEvent.timeUpdate(player);
+  fireEvent.click(screen.getByRole('checkbox',{name:'Detection box'}));
+  await screen.findByText('Detection box',{selector:'.video-detection-message'});
+  expect(screen.getByLabelText('Observation video')).toBe(player);
+  expect(screen.getByRole('slider',{name:'Recording timeline'})).toBe(timeline);
+  expect(player.currentTime).toBe(12.5);
+  expect(pause.mock.calls.length).toBe(calls);
+  fireEvent.click(screen.getByRole('checkbox',{name:'Detection box'}));
+  expect(screen.queryByText('Detection box',{selector:'.video-detection-message'})).toBeNull();
   fireEvent.click(save);
   await screen.findByRole('button',{name:'Saved to Gallery'});
   expect(post).toHaveBeenCalledWith('/api/journal/{oid}/gallery',expect.objectContaining({body:expect.objectContaining({source:'clip',clip_offset:12.5,jpeg:'abc'})}));

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Group, Text, Title } from '@mantine/core';
+import { ActionIcon, Button, Group, Popover, Text, Title, Tooltip } from '@mantine/core';
+import { IconFocus2, IconSun, IconSunOff } from '@tabler/icons-react';
 
 import { api } from '../../api/client';
 import { LIVE_DELAY, liveWindow, PlayerControls } from './PlayerControls';
@@ -20,7 +21,7 @@ export function selectLiveMediaSource(standard?: typeof MediaSource, managed?: t
 }
 
 /** Receive-only fMP4 player. Never sends source URLs or recorder commands. */
-export function LivePlayer({guest=false,admin=false}:{guest?:boolean;admin?:boolean}={}) {
+export function LivePlayer({guest=false}:{guest?:boolean;admin?:boolean}={}) {
   const ref = useRef<HTMLVideoElement>(null);
   const stage=useRef<HTMLDivElement>(null);
   const followLive=useRef(true);
@@ -38,6 +39,19 @@ export function LivePlayer({guest=false,admin=false}:{guest?:boolean;admin?:bool
   const [resolution,setResolution]=useState(0);
   const [awake,setAwake]=useState(true);
   const [wakeStatus,setWakeStatus]=useState(false);
+  const [controlsVisible,setControlsVisible]=useState(true);
+  const [playing,setPlaying]=useState(false);
+  const [lensOpen,setLensOpen]=useState(false);
+  const [qualityOpen,setQualityOpen]=useState(false);
+  const hideTimer=useRef<number|undefined>(undefined);
+  const revealTap=useRef(false);
+  const pinned=connection!=='live'||!playing||lensOpen||qualityOpen;
+  const pinnedRef=useRef(pinned);pinnedRef.current=pinned;
+  function revealControls(){
+    setControlsVisible(true);clearTimeout(hideTimer.current);
+    if(!pinnedRef.current)hideTimer.current=window.setTimeout(()=>setControlsVisible(false),3000);
+  }
+  useEffect(()=>{revealControls();return()=>clearTimeout(hideTimer.current);},[pinned]);
   useEffect(()=>{
     const video=ref.current;
     if(!video||!navigator.wakeLock||!awake||connection!=='live')return;
@@ -321,22 +335,26 @@ export function LivePlayer({guest=false,admin=false}:{guest?:boolean;admin?:bool
         {connection === 'reconnecting' && <Button size="compact-xs" variant="subtle" onClick={() => {failures.current = 0;setFallback(false);retry(x => x + 1);}}>Retry now</Button>}
       </Group>
     </Group>
-    <div ref={stage} className={"live-stage"+(expanded?" media-expanded":"")}>
-      <video className="live-frame" ref={ref} tabIndex={0} autoPlay muted playsInline aria-label="Live camera video" />
+    <div ref={stage} className={"live-stage"+(expanded?" media-expanded":"")}
+      onPointerMove={revealControls} onPointerDown={e=>{revealTap.current=e.pointerType==='touch'&&!controlsVisible&&!pinned&&e.target===ref.current;revealControls();}} onPointerCancel={()=>{revealTap.current=false;}} onClickCapture={e=>{if(revealTap.current){revealTap.current=false;e.stopPropagation();}}} onFocusCapture={revealControls} onKeyDownCapture={revealControls}>
+
+      <video className="live-frame" ref={ref} tabIndex={0} autoPlay muted playsInline aria-label="Live camera video" onPlay={()=>setPlaying(true)} onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} />
       {connection !== 'live' && <div className="live-preview" aria-hidden="true">
         <img src={'/api/preview?attempt=' + attempt} alt="" className={previewReady ? 'is-ready' : ''}
           onLoad={() => { setPreviewReady(true); console.info('Perch camera preview:', Math.round(performance.now() - previewStarted.current), 'ms'); }}
           onError={() => setPreviewReady(false)}/>
         {previewReady && <span>Camera snapshot</span>}
       </div>}
-      <PlayerControls live audioAllowed={!guest} onLiveSeek={seekLive} onToggle={toggleLive} video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
+      <PlayerControls live hidden={!controlsVisible&&!pinned} onMenuChange={setQualityOpen} extras={<>
+        {'wakeLock' in navigator&&<Tooltip label={awake?(wakeStatus?'Screen kept awake · tap to disable':'Keep awake enabled · waiting for playback'):'Keep screen awake'}><ActionIcon variant="transparent" aria-label="Keep screen awake" aria-pressed={awake} onClick={()=>setAwake(v=>!v)}>{awake?<IconSun size={19}/>:<IconSunOff size={19}/>}</ActionIcon></Tooltip>}
+        {!guest&&<Popover opened={lensOpen} onChange={setLensOpen} position="top-end" width={300} withinPortal={false} shadow="lg" trapFocus>
+          <Popover.Target><Tooltip label="Optical camera controls"><ActionIcon variant="transparent" aria-label="Camera controls" aria-expanded={lensOpen} onClick={()=>setLensOpen(v=>!v)}><IconFocus2 size={20}/></ActionIcon></Tooltip></Popover.Target>
+          <Popover.Dropdown className="live-lens-popover">{lensOpen&&<CameraTools/>}</Popover.Dropdown>
+        </Popover>}
+      </>} audioAllowed={!guest} onLiveSeek={seekLive} onToggle={toggleLive} video={ref} quality={quality} qualities={qualities.map(value=>({value,label:(value==='original'?'Original':value.toUpperCase())+(value===quality&&resolution?' ('+resolution+'p)':'')}))}
         onQuality={next=>{if(next!==quality){failures.current=0;setFallback(false);setQuality(next);}}}
         onFullscreen={()=>{void expandMedia(stage.current).then(done=>{if(!done)setExpanded(v=>!v);});}}/>
     </div>
-    <Group gap="xs" justify="space-between" mt="xs">
-      {'wakeLock' in navigator&&<Checkbox size="xs" checked={awake} onChange={e=>setAwake(e.currentTarget.checked)} label={wakeStatus?'Screen kept awake':'Keep screen awake'}/>}
-      {guest&&<Text size="xs" c="dimmed">Live audio unavailable for guests</Text>}
-    </Group>
-    {!guest&&<CameraTools admin={admin}/>}
+    {guest&&<Text size="xs" c="dimmed" mt="xs">Live audio unavailable for guests</Text>}
   </div>;
 }

@@ -1,0 +1,30 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MantineProvider } from '@mantine/core';
+import { afterEach, expect, test, vi } from 'vitest';
+import { api } from '../../api/client';
+import { CameraTools } from './CameraTools';
+
+vi.mock('../../api/client',()=>({api:{GET:vi.fn(),POST:vi.fn()}}));
+afterEach(()=>{cleanup();vi.useRealTimers();vi.resetAllMocks();});
+test('zoom holds the requested target while the reported lens position settles',async()=>{
+  vi.useFakeTimers();
+  const state=(position:number)=>({configured:true,zoom:{position,minimum:0,maximum:20},focus:null,autofocus:true});
+  const result=(position:number)=>({data:state(position),response:new Response()} as never);
+  vi.mocked(api.GET).mockResolvedValueOnce(result(15)).mockResolvedValueOnce(result(13)).mockResolvedValueOnce(result(14)).mockResolvedValueOnce(result(14));
+  vi.mocked(api.POST).mockResolvedValueOnce(result(15));
+  render(<MantineProvider><CameraTools/></MantineProvider>);
+  await act(async()=>{});
+  const slider=screen.getByRole('slider',{name:'Zoom position'});
+  fireEvent.keyDown(slider,{key:'ArrowLeft',code:'ArrowLeft'});
+  expect(slider.getAttribute('aria-valuenow')).toBe('14');
+  fireEvent.click(screen.getByRole('button',{name:'Apply zoom'}));
+  await act(async()=>{});
+  expect(slider.getAttribute('aria-valuenow')).toBe('14');
+  expect(screen.getByRole('status').textContent).toContain('Zooming to 14 · actual 15');
+  await act(async()=>{await vi.advanceTimersByTimeAsync(650);});
+  expect(screen.getByRole('status').textContent).toContain('actual 13');
+  expect(slider.getAttribute('aria-valuenow')).toBe('14');
+  await act(async()=>{await vi.advanceTimersByTimeAsync(1300);});
+  expect(screen.getByRole('status').textContent).toBe('Actual 14');
+  expect(vi.mocked(api.POST)).toHaveBeenCalledTimes(1);
+});

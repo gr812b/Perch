@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { SyntheticEvent } from 'react';
 import { ActionIcon, Alert, Autocomplete, Button, Checkbox, Collapse, Group, Menu, Modal, Stack, Text, Textarea, TextInput, Title, Tooltip } from '@mantine/core';
 import { IconCheck, IconPencil, IconPhoto, IconStar, IconX, IconDownload, IconHeart, IconDots, IconShare2, IconVideoOff } from '@tabler/icons-react';
+import { VideoDetectionOverlay } from './VideoDetectionOverlay';
 import { FrameTimeline } from './FrameTimeline';
 import { PlayerControls } from './PlayerControls';
 import { mediaFailure, useRecordingSource, type RecordingFailure } from './useRecordingSource';
@@ -58,7 +59,6 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const [playhead,setPlayhead]=useState(0);
   const [duration,setDuration]=useState(0);
   const [cadence,setCadence]=useState(0);
-  const [showStill,setShowStill]=useState(false);
   const [coverEdit,setCoverEdit]=useState(false);
   const [busy,setBusy]=useState(false);
   const [gallery,setGallery]=useState<GalleryPhoto[]>([]);
@@ -73,17 +73,16 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   const base='/api/journal/'+item.id;
   const hasClip=item.has_clip||item.preserved_clip;
   const playbackPreserved=useRef(item.preserved_clip).current;
-  const useClip=hasClip&&!clipError&&!showStill;
+  const useClip=hasClip&&!clipError;
   const hasStill=Boolean(item.photo_version||item.preserved_frame||item.has_frame);
-  const canShowStill=box?Boolean(item.event_id&&item.has_frame):hasStill;
-  const stillSource=box?'snapshot':item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
+  const canShowStill=hasStill;
+  const stillSource=item.photo_version?'chosen':item.preserved_frame?'original':'snapshot';
   const stillKey=stillSource==='chosen'?'chosen:'+item.photo_version:stillSource;
   const frameSource=playbackPreserved?'clip':'vod';
   const sourceKey=useClip?frameSource+':'+Math.round(playhead*1000):stillKey;
   const savedFrames=gallery.filter(p=>p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null).map(p=>({id:p.id,offset:p.clip_offset!}));
   const saved=gallery.find(p=>p.source_key===sourceKey||(useClip&&p.source_key.startsWith(frameSource+':')&&p.clip_offset!=null&&Math.abs(p.clip_offset-playhead)<(cadence||1/30)*.4));
-  const photoSrc=box?base+'/snapshot?height=1080&bbox=true'
-    :item.photo_version?base+'/photo?v='+item.photo_version
+  const photoSrc=item.photo_version?base+'/photo?v='+item.photo_version
     :item.preserved_frame?base+'/frame':base+'/snapshot?height=1080&bbox=false';
   const poster=item.photo_version?base+'/photo?v='+item.photo_version
     :item.preserved_frame?base+'/frame':base+'/snapshot?height=1080&bbox=false';
@@ -126,7 +125,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     if(next===quality)return;
     const v=video.current;
     if(v)resumeAt.current={time:v.currentTime,playing:!v.paused};
-    setReady(false);setBuffering(true);setClipError(null);setCoverEdit(false);setShowStill(false);setBox(false);setQuality(next);
+    setReady(false);setBuffering(true);setClipError(null);setCoverEdit(false);setQuality(next);
   }
 
   function currentFrame(){
@@ -183,10 +182,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
   }
   async function fullscreen(){if(!await expandMedia(stage.current))setExpanded(v=>!v);}
   function retryVideo(){
-    resumeAt.current=null;setClipError(null);setShowStill(false);setBox(false);setReady(false);setBuffering(true);setRetry(x=>x+1);
-  }
-  function toggleStill(){
-    video.current?.pause();setCoverEdit(false);setFeedback('');setBox(false);setShowStill(v=>!v);
+    resumeAt.current=null;setClipError(null);setReady(false);setBuffering(true);setRetry(x=>x+1);
   }
 
   async function action(kind:'edit'|'frame'|'clip'|'photo',changes?:Partial<Edit>,frame?:Candidate){
@@ -244,8 +240,8 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     </Alert>}
     <div ref={stage} className={"observation-media-stage"+(expanded?" media-expanded":"")}>
       {expanded&&<ActionIcon className="media-expanded-close" aria-label="Exit fullscreen" onClick={()=>setExpanded(false)}><IconX size={22}/></ActionIcon>}
-      {!useClip&&(!canShowStill||photoError?<div className="dialog-photo-unavailable" role="status"><IconPhoto size={30}/><Text size="sm" c="dimmed">{photoError?'Photo could not be loaded':'No photo available'}</Text>{photoError&&<Button size="xs" variant="default" onClick={()=>{setPhotoError(false);setPhotoReady(false);setPhotoRetry(n=>n+1);}}>Retry photo</Button>}{box&&hasStill&&<Button size="xs" variant="default" onClick={()=>{setBox(false);setShowStill(true);}}>Show unmarked photo</Button>}</div>
-        :<img key={photoSrc+':'+photoRetry} className="dialog-photo" src={photoSrc+(photoRetry?'&retry='+photoRetry:'')} alt={box?'Tracked bird with detection box':observationTitle(item)} onLoad={()=>setPhotoReady(true)} onError={()=>{setPhotoReady(false);setPhotoError(true);}}/>)}
+      {!useClip&&(!canShowStill||photoError?<div className="dialog-photo-unavailable" role="status"><IconPhoto size={30}/><Text size="sm" c="dimmed">{photoError?'Photo could not be loaded':'No photo available'}</Text>{photoError&&<Button size="xs" variant="default" onClick={()=>{setPhotoError(false);setPhotoReady(false);setPhotoRetry(n=>n+1);}}>Retry photo</Button>}</div>
+        :<img key={photoSrc+':'+photoRetry} className="dialog-photo" src={photoSrc+(photoRetry?'&retry='+photoRetry:'')} alt={observationTitle(item)} onLoad={()=>setPhotoReady(true)} onError={()=>{setPhotoReady(false);setPhotoError(true);}}/>)}
       {!useClip&&canShowStill&&!photoError&&!photoReady&&<div className="recording-buffer" role="status"><Text size="xs">Loading photo…</Text></div>}
       {hasClip&&!clipError&&<video className="dialog-video" ref={video} tabIndex={0} data-autofocus={useClip||undefined} playsInline preload="auto" poster={hasStill?poster:undefined} style={useClip?undefined:{display:'none'}} aria-label="Observation video"
         onLoadedMetadata={e=>{const v=e.currentTarget;if(Number.isFinite(v.duration))setDuration(v.duration);if(quality==='original')setOriginalHeight(v.videoHeight);const resume=resumeAt.current;resumeAt.current=null;if(resume){if(Number.isFinite(v.duration))v.currentTime=Math.min(resume.time,Math.max(0,v.duration-.05));if(resume.playing&&useClip)void v.play().catch(()=>{});}}} onDurationChange={e=>{if(Number.isFinite(e.currentTarget.duration))setDuration(e.currentTarget.duration);}} onLoadedData={mediaReady} onCanPlay={mediaReady} onPlaying={mediaReady}
@@ -255,6 +251,7 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
         onWaiting={()=>setBuffering(true)}
         onTimeUpdate={e=>setPlayhead(e.currentTarget.currentTime)}
         onError={e=>failRecording(mediaFailure(e.currentTarget.error))}/>}
+      {useClip&&box&&<VideoDetectionOverlay oid={item.id} video={video} stage={stage} position={playhead} duration={duration} ready={ready&&!buffering} onUnauthorized={onUnauthorized}/>}
       {useClip&&buffering&&<div className="recording-buffer" role="status"><Text size="xs">{ready?'Buffering…':quality==='original'?'Loading recording…':'Preparing '+quality.toUpperCase()+' recording…'}</Text></div>}
       {useClip&&<PlayerControls video={video} quality={quality} qualities={[{value:'original',label:originalHeight?'Original ('+originalHeight+'p)':'Original'},...(item.end!=null&&originalHeight>720?[{value:'hd',label:'HD (720p)'}]:[]),...(item.end!=null&&originalHeight>480?[{value:'sd',label:'SD (480p)'}]:[])]}
         onQuality={changeQuality} onFullscreen={()=>void fullscreen()} position={playhead} duration={duration} ready={ready&&!buffering}
@@ -278,15 +275,11 @@ function ObservationContent({item,onChanged,onClose,onUnauthorized,allowShare,on
     {readOnly&&!useClip&&canShowStill&&!photoError&&photoReady&&<Button size="xs" variant="subtle" onClick={()=>void fullscreen()}>Fullscreen photo</Button>}
     <Group gap="xs" className="observation-secondary-actions">
       {!readOnly&&canChooseCover&&useClip&&<Button size="xs" variant="subtle" color="gray" disabled={coverEdit||quality!=='original'} onClick={()=>{video.current?.pause();setCoverEdit(true);setFeedback('');}}>Change cover</Button>}
-      {hasClip&&!clipError&&<Button size="xs" variant="subtle" color="gray" onClick={toggleStill}>{showStill?'Back to video':'Original photo'}</Button>}
       {!readOnly&&hasClip&&clipError!=='missing'&&<Menu position="bottom-end" withinPortal={false}><Menu.Target><ActionIcon variant="subtle" color="gray" aria-label="Video options" ml="auto"><IconDots size={19}/></ActionIcon></Menu.Target><Menu.Dropdown>
         <Menu.Item leftSection={<IconDownload size={16}/>} onClick={()=>void exportCurrent(false,true)}>Download video</Menu.Item>
         {allowShare&&<Menu.Item leftSection={<IconShare2 size={16}/>} disabled={mediaBusy} onClick={()=>void exportCurrent(true,true)}>Share video</Menu.Item>}
       </Menu.Dropdown></Menu>}
-      <Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id||!item.has_frame} onChange={e=>{
-        const checked=e.currentTarget.checked;video.current?.pause();setCoverEdit(false);setBox(checked);
-        setShowStill(checked);
-      }}/>
+      {useClip&&<Checkbox size="sm" label="Detection box" checked={box} disabled={!item.event_id} onChange={e=>setBox(e.currentTarget.checked)}/>}
     </Group>
     {coverEdit&&useClip&&<Group className="cover-edit-panel" justify="space-between" gap="sm">
       <Text size="sm" fw={500}>Seek to the frame you want as the cover.</Text>

@@ -8,7 +8,7 @@ const hourLabel=(hour:number)=>String(hour).padStart(2,'0')+':00';
 const dayLabel=(day:string)=>new Date(day+'T12:00:00').toLocaleDateString(undefined,{month:'short',day:'numeric'});
 const countLabel=(n:number)=>n.toLocaleString()+' '+(n===1?'detection':'detections');
 
-export function SoundSummaryPanel({refresh,onUnauthorized,onDay,onSpecies}:{refresh:number;onUnauthorized:()=>void;onDay:(day:string)=>void;onSpecies:(species:string)=>void}){
+export function SoundSummaryPanel({refresh,onUnauthorized,onDay,onSpecies,date,species,favorite,confidence}:{refresh:number;onUnauthorized:()=>void;onDay:(day:string)=>void;onSpecies:(species:string)=>void;date:string;species?:string;favorite:boolean;confidence:number}){
   const [period,setPeriod]=useState('7');
   const [summary,setSummary]=useState<Summary>();
   const [failed,setFailed]=useState(false);
@@ -16,12 +16,12 @@ export function SoundSummaryPanel({refresh,onUnauthorized,onDay,onSpecies}:{refr
   useEffect(()=>{
     let active=true;setSummary(undefined);setFailed(false);
     const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
-    void api.GET('/api/sounds/summary',{params:{query:{timezone,days:Number(period)}}}).then(r=>{
+    void api.GET('/api/sounds/summary',{params:{query:{timezone,days:date?1:Number(period),day:date||undefined,species,favorite,confidence}}}).then(r=>{
       if(!active)return;if(r.response.status===401){onUnauthorized();return;}if(!r.data)throw Error();setSummary(r.data);
     }).catch(()=>{if(active)setFailed(true);});
     return()=>{active=false;};
-  },[period,refresh,retry,onUnauthorized]);
-  const hourly=period==='1';
+  },[period,date,species,favorite,confidence,refresh,retry,onUnauthorized]);
+  const hourly=!!date||period==='1';
   const buckets=summary?(hourly?summary.hourly.map((n,i)=>({label:hourLabel(i),count:n,day:''})):summary.days.map(d=>({label:dayLabel(d.day),count:d.detections,day:d.day}))):[];
   const peak=Math.max(0,...buckets.map(b=>b.count));
   const most=summary?.top_species[0]?.detections||1;
@@ -30,7 +30,7 @@ export function SoundSummaryPanel({refresh,onUnauthorized,onDay,onSpecies}:{refr
   return <Paper withBorder p="md" radius="sm" className="sound-summary">
     <Group justify="space-between" wrap="wrap" mb="md">
       <Title order={2} size="h4">Acoustic activity</Title>
-      <SegmentedControl size="sm" aria-label="Acoustic statistics period" value={period} onChange={setPeriod} data={[{label:'Today',value:'1'},{label:'7 days',value:'7'},{label:'30 days',value:'30'}]}/>
+      {date?<Group gap="xs"><Text size="sm">{dayLabel(date)}</Text><Button size="compact-xs" variant="subtle" onClick={()=>onDay('')}>Clear date</Button></Group>:<SegmentedControl size="sm" aria-label="Acoustic statistics period" value={period} onChange={setPeriod} data={[{label:'Today',value:'1'},{label:'7 days',value:'7'},{label:'30 days',value:'30'}]}/>}
     </Group>
     {failed?<Alert color="red">Acoustic statistics unavailable. <Button variant="subtle" size="compact-sm" onClick={()=>setRetry(n=>n+1)}>Retry</Button></Alert>:
       !summary?<Skeleton height={230}/>:<>
@@ -56,7 +56,7 @@ export function SoundSummaryPanel({refresh,onUnauthorized,onDay,onSpecies}:{refr
             </button>)}</Stack>:<Text size="sm" c="dimmed" py="sm">No detections in this period.</Text>}
           </div>
         </div>
-        <Text size="xs" c="dimmed" mt="md">All acoustic detections in the selected period, not individual birds. Listening coverage is not measured here.</Text>
+        <Text size="xs" c="dimmed" mt="md">Matching acoustic detections, not individual birds. Listening coverage is not measured here.</Text>
       </>}
   </Paper>;
 }

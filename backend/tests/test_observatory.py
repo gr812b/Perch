@@ -387,6 +387,7 @@ def test_native_live_hls_scoped_session(tmp_path, monkeypatch):
                            json={"role": "guest", "password": "guest-only"}).status_code == 200
         assert client.get("/api/live-hls/hls/segment.m4s?id=AbCd1234&n=1").status_code == 404
         assert client.get("/api/camera/debug/health").status_code == 403
+        assert client.get("/api/camera/debug/report").status_code == 403
         assert client.get("/api/camera/lens").status_code == 403
         assert len(seen) == 4
         # A separate guest playlist must negotiate video only and reject audio

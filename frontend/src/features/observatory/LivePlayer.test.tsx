@@ -38,6 +38,12 @@ test('native HLS recovers from a failed session without declaring the camera off
   expect(screen.getByRole('status').textContent).toContain('Live');
   expect(screen.queryByText('Retry now')).toBeNull();
   expect(container.querySelector('.live-preview')).toBeNull();
+  act(()=>vi.advanceTimersByTime(3100));
+  expect(controls.classList.contains('player-controls-hidden')).toBe(true);
+  fireEvent.timeUpdate(video);
+  expect(controls.classList.contains('player-controls-hidden')).toBe(true);
+  fireEvent.pointerMove(video);
+  expect(controls.classList.contains('player-controls-hidden')).toBe(false);
 });
 
 

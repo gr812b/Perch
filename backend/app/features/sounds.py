@@ -283,13 +283,14 @@ class Sounds:
                               + " AND ".join(where) + " GROUP BY day ORDER BY day DESC", args).fetchall()
         return SoundDays(days=[SoundDay(**dict(row)) for row in rows], **self.public_status(account))
 
-    def summary(self, zone, last, days):
+    def summary(self, zone, last, days, species=None, favorite=False, confidence=0, account="owner"):
         try:
             first = last - timedelta(days=days-1)
             start = datetime.combine(first, clock.min, zone).timestamp()
             end = datetime.combine(last + timedelta(days=1), clock.min, zone).timestamp()
         except (OverflowError, ValueError) as exc:
             raise HTTPException(400, "Invalid acoustic summary date") from exc
+        where, args = self.filters(species, favorite, confidence, start, end, account)
         daily = {(first + timedelta(days=i)).isoformat(): 0 for i in range(days)}
         hourly = [0] * 24
         species_counts = {}
@@ -298,8 +299,7 @@ class Sounds:
             db.create_function("local_hour", 1, lambda at: datetime.fromtimestamp(at, zone).hour, deterministic=True)
             rows = db.execute("SELECT local_day(observed_at) AS day,local_hour(observed_at) AS hour,"
                               + SPECIES + " AS species,COUNT(*) AS detections FROM sounds "
-                              "WHERE site=? AND observed_at>=? AND observed_at<? GROUP BY day,hour,species",
-                              (self.site, start, end))
+                              "WHERE " + " AND ".join(where) + " GROUP BY day,hour,species", args)
             for row in rows:
                 count = row["detections"]
                 daily[row["day"]] += count
@@ -416,9 +416,12 @@ def sound_days(request: Request, timezone: str = Query(max_length=100),
 
 @router.get("/sounds/summary", dependencies=[Depends(auth)])
 def sound_summary(request: Request, timezone: str = Query(max_length=100),
-                  days: int = Query(7, ge=1, le=30), day: date | None = None) -> SoundSummary:
+                  days: int = Query(7, ge=1, le=30), day: date | None = None,
+                  species: str | None = None, favorite: bool = False,
+                  confidence: float = Query(0, ge=0, le=1)) -> SoundSummary:
     zone = local_zone(timezone)
-    return request.app.state.sounds.summary(zone,day or datetime.now(zone).date(),days)
+    return request.app.state.sounds.summary(zone, day or datetime.now(zone).date(),
+                                              days, species, favorite, confidence, role(request))
 
 
 @router.get("/sounds/species", dependencies=[Depends(auth)])

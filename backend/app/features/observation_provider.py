@@ -10,6 +10,7 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 from app.features.observation_store import Capture, iso, utc
+from app.features.tracking import archive_track
 
 
 def base_url(value):
@@ -288,6 +289,12 @@ class Sync:
                                 self.store.ingest(capture, {"frigate_event": raw,
                                                             "declared_replay_profile": self.settings.replay_profile})
                                 candidates += 1
+                                if (raw.get("data") or {}).get("path_data") and raw.get("end_time"):
+                                    try:
+                                        archive_track(self.store, self.settings, self.upstream, raw)
+                                    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError):
+                                        # Optional tracking enrichment must not block journal imports.
+                                        pass
                         if automatic:
                             self.store.set_state(direct_key, direct_end)
                     except (httpx.HTTPError, ValueError, TypeError, KeyError) as exc:
