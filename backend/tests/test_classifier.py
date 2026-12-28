@@ -115,6 +115,12 @@ def test_adaptive_policy_and_measured_frames():
     assert policy.frame(None)[0] is None and binocular.calls == 0
     rope.score = 0.8
     assert policy.frame(None)[0] == {"species": "House Finch", "score": 0.8}
+    excluded = Consensus(rope, binocular, policy.taxonomy, ["  house FINCH "])
+    calls = binocular.calls
+    accepted, evidence = excluded.frame(None)
+    assert accepted is None
+    assert evidence["regional_exclusion"] == "House Finch"
+    assert binocular.calls == calls
     binocular.label = "Purple Finch"
     assert policy.frame(None)[0] is None
     assert scientific_label("123_Aves_Fringillidae_Haemorhous_mexicanus") == "Haemorhous mexicanus"
@@ -129,6 +135,25 @@ def test_adaptive_policy_and_measured_frames():
         ],
     )
     assert [s.offset for s in choose_samples(track, 102, 5)] == [2, 0]
+
+
+def test_regional_guard_changes_run_identity(tmp_path, monkeypatch):
+    import pytest
+
+    from app.features import species_classifier as sc
+
+    monkeypatch.setattr(sc, "ARTIFACTS", {})
+    monkeypatch.setattr(sc, "file_digest", lambda _: "catalogue-hash")
+    monkeypatch.setattr(sc, "crosswalk", lambda _: {"poecile carolinensis": "Carolina Chickadee"})
+    monkeypatch.setattr(sc, "OnnxClassifier", lambda *args: object())
+    _, old_run, _ = sc.load_models(tmp_path, 2, 5)
+    _, guarded_run, metadata = sc.load_models(tmp_path, 2, 5, ["Carolina Chickadee"])
+    assert old_run != guarded_run
+    assert metadata["excluded_species"] == ["carolina chickadee"]
+    _, repeated_run, _ = sc.load_models(tmp_path, 2, 5, [" CAROLINA CHICKADEE "])
+    assert guarded_run == repeated_run
+    with pytest.raises(ValueError, match="absent from taxonomy"):
+        sc.load_models(tmp_path, 2, 5, ["not a valid bird label"])
 
 
 def test_corrupt_frames_and_non_bird_preservation():

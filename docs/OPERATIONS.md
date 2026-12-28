@@ -148,6 +148,8 @@ PERCH_CLASSIFIER_FROM=2026-12-26T00:00:00Z
 PERCH_CLASSIFIER_MODEL_DIR=/absolute/path/to/models
 PERCH_CLASSIFIER_THREADS=2
 PERCH_CLASSIFIER_MAX_FRAMES=5
+# Ottawa example: Carolina Chickadee is outside its normal range.
+PERCH_CLASSIFIER_EXCLUDED_SPECIES=Carolina Chickadee
 ```
 
 Choose an actual cutoff with footage still retained, not necessarily the example.
@@ -172,7 +174,12 @@ tries the measured best snapshot box first, or the largest measured box, then
 other time-separated measured frames. Corrupt green frames are rejected; IR
 grayscale is allowed. RoPE must exceed 0.45 and map to a bird label, then
 Binocular NA must independently agree on the same crop at 0.65 or greater.
-The first such agreement is accepted; the displayed score is the minimum of
+An optional pipe-separated list of common names outside the local normal range
+causes abstention on those candidates without relabeling or renormalizing scores.
+A changed exclusion list creates a distinct run identifier, so earlier shadow
+results cannot bypass the gate. Leave the list empty for other deployments
+unless a local range restriction is justified.
+The first permitted agreement is accepted; the displayed score is the minimum of
 the two raw scores, not a calibrated accuracy probability. Uncertain cases
 remain observations without a new species. Timestamped recording snapshots
 may differ from the requested exact source frame; verify alignment in the field.

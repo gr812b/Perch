@@ -198,7 +198,12 @@ def classify(job, settings, store, upstream, classifier, metadata, max_frames):
             return {**result, **accepted, "outcome": "identified"}
     if unavailable == len(samples):
         return {**result, "outcome": "error", "reason": "recording_snapshots_unavailable"}
-    return {**result, "reason": "no_same_frame_agreement"}
+    reason = (
+        "regional_exclusion"
+        if any(f.get("regional_exclusion") for f in result["frames"])
+        else "no_same_frame_agreement"
+    )
+    return {**result, "reason": reason}
 
 
 def status(store, settings):
@@ -241,6 +246,7 @@ def main():
         os.getenv("PERCH_CLASSIFIER_MODEL_DIR", "/models"),
         threads,
         max_frames,
+        os.getenv("PERCH_CLASSIFIER_EXCLUDED_SPECIES", "").split("|"),
     )
     queue = Queue(store, settings, cutoff, run_key)
     upstream = Upstream(settings)

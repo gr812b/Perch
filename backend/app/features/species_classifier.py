@@ -198,8 +198,11 @@ def choose_samples(track, snapshot_at, limit):
 
 
 class Consensus:
-    def __init__(self, rope, binocular, taxonomy):
+    def __init__(self, rope, binocular, taxonomy, excluded_species=()):
         self.rope, self.binocular, self.taxonomy = rope, binocular, taxonomy
+        self.excluded_species = frozenset(
+            normalized(name) for name in excluded_species if name.strip()
+        )
 
     def frame(self, crop):
         rope = self.rope.predict(crop)
@@ -208,6 +211,9 @@ class Consensus:
             return None, evidence
         common = self.taxonomy.get(normalized(rope[0]["label"]))
         if not common:
+            return None, evidence
+        if normalized(common) in self.excluded_species:
+            evidence["regional_exclusion"] = common
             return None, evidence
         binocular = self.binocular.predict(crop)
         evidence["binocular"] = binocular
@@ -223,7 +229,7 @@ class Consensus:
         return None, evidence
 
 
-def load_models(directory, threads, max_frames):
+def load_models(directory, threads, max_frames, excluded_species=()):
     root = Path(directory)
     fingerprints = {}
     for name, expected in ARTIFACTS.items():
@@ -234,6 +240,10 @@ def load_models(directory, threads, max_frames):
     path = root / "mobilenet-labels.txt"
     fingerprints[path.name] = file_digest(path)
     taxonomy = crosswalk(path)
+    excluded = sorted({normalized(name) for name in excluded_species if name.strip()})
+    unknown = set(excluded) - {normalized(name) for name in taxonomy.values()}
+    if unknown:
+        raise ValueError(f"Excluded species absent from taxonomy: {sorted(unknown)}")
     metadata = {
         "policy": POLICY,
         "artifacts": fingerprints,
@@ -241,10 +251,16 @@ def load_models(directory, threads, max_frames):
         "rope_min": ROPE_MIN,
         "binocular_min": BINOCULAR_MIN,
     }
+    # A change to the regional gate must never publish results from an earlier run.
+    if excluded:
+        metadata["excluded_species"] = excluded
     run_key = sha256(canonical(metadata).encode()).hexdigest()
     return (
         Consensus(
-            OnnxClassifier(root, ROPE, threads), OnnxClassifier(root, BINOCULAR, threads), taxonomy
+            OnnxClassifier(root, ROPE, threads),
+            OnnxClassifier(root, BINOCULAR, threads),
+            taxonomy,
+            excluded,
         ),
         run_key,
         metadata,
