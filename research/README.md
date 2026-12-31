@@ -61,3 +61,71 @@ The runner uses FP32, reuses only official legacy model weights with matching ha
 Output: `data/expanded-v2/report.txt` (compact progress and pilot results), `summary.json` (method/threshold metrics and completed clip IDs), `errors.json` (failed tasks), per-model/clip `screen/`, `dense/`, and `reference/` JSONL region/detection caches, `replay/` compressed framewise trajectories, and `evidence/` selected measured crops. Replaying a clip refreshes reference comparisons if its two reference caches subsequently become available. There is **no independent validation set yet**; the frozen archive is event-biased, the pilot is approximate, and the audit may overlap archive recordings. Outside-known-event proposals are discoveries to inspect, not counted as false positives. A later run on separately sampled continuous footage and independent labelled tracks is necessary before publishing claims about visit recall, identity switches, or production CPU cost.
 
 Local lightweight tests: `.venv\Scripts\python.exe test_expanded_spike.py`. These exercise corpus hashes, cache completion, reference matching, scheduling, and appearance association using synthetic inputs. They do not establish CUDA model compatibility or field accuracy.
+
+## Bounded decision experiment
+
+After `expanded-v2` (do not delete or overwrite it), run the final candidate
+comparison. The previous GPU run nominated full and tiled RT-DETR-L, plus
+YOLO11m/SSD for recall and YOLO11n for cost. RT-DETRv2-S is the one new model
+family variant: the official PekingU ResNet-18 COCO checkpoint, using
+Transformers and safetensors. No footage is uploaded. Install its additional
+dependency in the existing research virtual environment (do not reinstall CUDA):
+
+```cmd
+research\.venv\Scripts\python.exe -m pip install transformers==4.53.3
+```
+
+From the root of the Windows checkout:
+
+```cmd
+research\.venv\Scripts\python.exe -u research\decision_spike.py --manifest research\data\corpus-v2.json --previous research\data\expanded-v2 --out research\data\decision-v1 --hours 6
+```
+
+All 36 audit clips and 48 archive clips are selected deterministically, including
+available earlier dense-reference clips and other archive footage. This is a
+matched reused corpus, not a new holdout. The ten candidates are full-frame
+YOLO11n, tiled SSD and YOLO11m, full/tiled/adaptive RT-DETR-L, full/tiled/adaptive
+RT-DETRv2-S, and a YOLO/RT-DETR-L cascade. Adaptive search only uses current
+measurements, recent motion, short-lived history and rotating exploration;
+no fixed feeder coordinates. Static detectors also compare alternate 2.5-Hz
+measurements against 5-Hz; adaptive/cascade paths use actual 5-Hz inference.
+Two-stage hold and appearance association emit measured and estimated boxes
+with distinct provenance. Confirmed-only scores use at least two measurements;
+that is not a guarantee of identity. Selected evidence is measured-only, with
+crop area, sharpness, color corruption cues, and a temporal separation heuristic.
+
+The nominal six-hour budget splits 80% GPU comparison/20% CPU shortlist,
+reallocating earlier GPU time savings to CPU. Setup, model download and bounded
+review export are outside that timer; a blocking native call can overrun it.
+Heartbeat prints every 30 seconds between frames and each clip start.
+Per-candidate/per-clip atomic caches are resumable with identical settings;
+model/manifest/reference/code hashes are recorded. If optional small model
+setup fails, remaining candidates continue and the failure is explicit;
+use a separate output directory if changing settings or checkpoint availability.
+A `--skip-small` fallback is available; it does not need Transformers.
+If returning to an interrupted run, repeat the identical command.
+
+Read `decision-v1/report.txt`, `gpu-summary.json`, `cpu-summary.json`,
+`errors.json`, and the `review/` aligned sheets and native measured crops.
+GPU ranking is restricted to the common decoded clip set; a candidate with
+no completed clips is explicitly listed as missing, not scored as zero.
+The CPU shortlist compares an actual single tracker/cadence, measuring
+standalone decode, detection, tracking and output wall time at two threads
+on a small shared subset. Desktop CPU timing is not production-server timing.
+A real-time factor of 1 means one second of processing per second of footage.
+
+**Decision gate:** choose the simplest candidate that provides useful measured
+tracks and competitive provisional detection scores; prefer a lighter candidate
+if the fixed tradeoff score is within 0.025. Include full-frame RT-DETR-L as a
+CPU comparator even if a tiled/adaptive variant scores higher. Use the contact
+sheets to sanity-check false boxes, arrivals, occlusion, and actual crop quality.
+The old 40-frame/30-box pilot is reused, the dense consensus proxy is not truth,
+and the event-biased corpus cannot establish all-day recall or identity-switch
+rates. Do not interpret missing reference boxes as false positives. Aim for at most 0.5 RTF on the actual target with two inference threads
+for continuous operation, leaving headroom for the existing services. If CPU
+budget is too high, refine Frigate-triggered clips asynchronously instead of
+using the expensive model on every frame of continuous footage. Next step is
+a bounded shadow deployment and target i5 profiling, not another unrestricted
+model sweep; use fresh continuous footage for a small validation check before
+changing production discovery. Never replace production detection on these
+provisional scores alone.
