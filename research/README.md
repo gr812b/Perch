@@ -129,3 +129,56 @@ a bounded shadow deployment and target i5 profiling, not another unrestricted
 model sweep; use fresh continuous footage for a small validation check before
 changing production discovery. Never replace production detection on these
 provisional scores alone.
+
+## Selected evidence pipeline (bounded pilot)
+
+Decision-v1 compared seven available candidates over all 84 clips. Full-frame
+RT-DETR-L at 5 Hz with appearance-assisted association is the initial choice:
+reused pilot F1 0.877, GPU detector RTF 0.187. It is a provisional choice, not
+validated visit recall or calibrated accuracy. The separate desktop CPU shortlist
+only ran the 2.5-Hz hold variant (RTF 1.044); do not infer server throughput at
+5 Hz from that. Use an asynchronous, bounded clip job before continuous deployment.
+
+The optional RT-DETRv2-S download now uses a regular local directory and pins the
+revision reported in the failed Windows download. This avoids the symlink-cache
+path; it has not yet been run on Windows. There is no need to rerun the completed
+comparison. If explicitly exploring the smaller model, use a fresh output directory.
+
+From the Windows research checkout, run the selected pipeline against six existing
+clips (including difficult cases and a multi-bird scene), not the whole benchmark:
+
+```cmd
+research\.venv\Scripts\python.exe -u research\evidence_pilot.py --manifest research\data\corpus-v2.json --ids audit-274 audit-280 audit-192 audit-259 audit-105 audit-59 --decision-settings research\data\decision-v1\settings.json --out research\data\evidence-pilot-v1
+```
+
+The output directory must be new. For fresh clips, use `--directory
+research\data\flood-clips` instead of `--manifest ... --ids ...`. The same
+script supports `--device cpu --threads 2` with the same RT-DETR-L weights
+and `--rate 2.5` for a deliberately lower-rate comparison; measure the actual
+5-Hz pipeline on the target server if CPU deployment is contemplated. It
+decodes up to 30 seconds per clip by default, with up to 12 input clips and a
+30-minute processing budget. Setup/native calls can exceed the budget. Existing
+input footage stays untouched; output is private under ignored data directories.
+
+For each clip, `positions.jsonl.gz` contains every decoded frame's measured
+and estimated positions, with clip-relative times and source pixel coordinates.
+`manifest.json` records clip-local track hypotheses, selected native JPEG crops,
+source/model hashes, measured and estimated counts, decode completeness and
+wall-clock RTF including crop extraction. Up to six crops per track are selected
+from measured boxes by temporal spacing and basic area/sharpness/color cues.
+Singletons remain visible as tentative evidence. No species predictions, actual
+visit counts or persistent individual IDs are asserted. Compare the crops and
+trajectories against video, including genuinely bird-free windows.
+
+### Inspect the Frigate flood without changing production
+
+`frigate_flood_audit.py` runs through stdin in the existing production API
+container, using its configured private Frigate endpoint and a read-only SQLite
+connection. It reports the busiest hour (within the last 24 hours), event
+durations, scores and five-minute counts, plus allowlisted effective config
+and health. `--bundle` additionally exports at most six 12-second clips
+(three independent time samples and three burst-centred examples if available),
+with recording coverage and digests, to a ZIP on stdout. Report goes to stderr.
+No upstream data is changed. Inspect `report.json` for errors or gaps before
+running the evidence pipeline. Keep private clips off GitHub; don't delete or
+hide existing observations based solely on this report.
