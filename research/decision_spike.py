@@ -575,7 +575,8 @@ def main():
             from huggingface_hub import snapshot_download
             from importlib.metadata import version as package_version
             package_version("transformers")
-            small=Path(snapshot_download(SMALL_REPO,cache_dir=str(b.MODELS/"hf"),
+            small=Path(snapshot_download(SMALL_REPO,revision="5650961749fa93567c0d46fc7f43ea4f9e914107",
+                        local_dir=str(b.MODELS/"rtdetr-v2-s"),
                         allow_patterns=["config.json","preprocessor_config.json","model.safetensors"]))
             weights["rtdetr-v2-s"]={p.name:x.digest(p) for p in sorted(small.glob("*")) if p.is_file()}
             if "model.safetensors" not in weights["rtdetr-v2-s"]:
